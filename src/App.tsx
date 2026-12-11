@@ -145,8 +145,8 @@ export default function App() {
   const worldRef = useRef<FactoryWorldRef>({
     mode: 'founder',
     player: {
-      x: 240,
-      y: 260,
+      x: 275,
+      y: 295,
       targetX: null,
       targetY: null,
       facing: 1,

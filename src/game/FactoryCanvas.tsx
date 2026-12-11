@@ -49,6 +49,11 @@ export interface StageStation {
   alarm: AlarmTypeId | null;
 }
 
+export interface Waypoint {
+  x: number;
+  y: number;
+}
+
 export interface AIWorker {
   id: string;
   nameVi: string;
@@ -59,6 +64,7 @@ export interface AIWorker {
   y: number;
   targetX: number;
   targetY: number;
+  waypoints?: Waypoint[];
   facing: number;
   walkPhase: number;
   carried: CarriedStack | null;
@@ -103,6 +109,7 @@ export interface FactoryWorldRef {
     y: number;
     targetX: number | null;
     targetY: number | null;
+    waypoints?: Waypoint[];
     facing: number;
     walkPhase: number;
     carried: CarriedStack | null;
@@ -160,6 +167,77 @@ export interface FactoryZone {
 export const FAC_W = 1320;
 export const FAC_H = 760;
 const TILE = 48;
+
+// ========== REAL WALL COLLISION & DOORWAY PATHFINDING ==========
+const WALL_RECTS = [
+  // Vertical wall between Room 1 (Warehouse) & Room 2 (Office)
+  { x1: 734, y1: 96, x2: 754, y2: 262 },
+  // Horizontal Wall 1 (y=252..264) with Door 1 (220..330) & Door 2 (815..925)
+  { x1: 48, y1: 248, x2: 222, y2: 266 },
+  { x1: 328, y1: 248, x2: 817, y2: 266 },
+  { x1: 923, y1: 248, x2: 1272, y2: 266 },
+  // Horizontal Wall 2 (y=480..492) with Door 3 (250..370) & Door 4 (995..1115)
+  { x1: 48, y1: 476, x2: 252, y2: 494 },
+  { x1: 368, y1: 476, x2: 997, y2: 494 },
+  { x1: 1113, y1: 476, x2: 1272, y2: 494 },
+];
+
+function isBlockedByWall(x: number, y: number, pad = 10): boolean {
+  for (const r of WALL_RECTS) {
+    if (x + pad > r.x1 && x - pad < r.x2 && y + pad > r.y1 && y - pad < r.y2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getRoomId(x: number, y: number): 'warehouse' | 'office' | 'smt' | 'fatp' {
+  if (y < 258) return x < 744 ? 'warehouse' : 'office';
+  if (y < 486) return 'smt';
+  return 'fatp';
+}
+
+function buildFactoryPath(fromX: number, fromY: number, toX: number, toY: number): Waypoint[] {
+  const r1 = getRoomId(fromX, fromY);
+  const r2 = getRoomId(toX, toY);
+  if (r1 === r2) return [{ x: toX, y: toY }];
+
+  const pts: Waypoint[] = [];
+  let curRoom = r1;
+  let curX = fromX;
+
+  // Step 1: Leave top room into SMT hall
+  if (curRoom === 'warehouse') {
+    pts.push({ x: 275, y: 232 }, { x: 275, y: 282 });
+    curRoom = 'smt';
+    curX = 275;
+  } else if (curRoom === 'office') {
+    pts.push({ x: 870, y: 232 }, { x: 870, y: 282 });
+    curRoom = 'smt';
+    curX = 870;
+  }
+
+  // Step 2: Leave bottom room (FATP) into SMT hall via nearest door
+  if (curRoom === 'fatp' && r2 !== 'fatp') {
+    const doorX = Math.abs(curX - 310) <= Math.abs(curX - 1055) ? 310 : 1055;
+    pts.push({ x: doorX, y: 508 }, { x: doorX, y: 458 });
+    curRoom = 'smt';
+    curX = doorX;
+  }
+
+  // Step 3: Enter destination room from SMT hall
+  if (r2 === 'warehouse') {
+    pts.push({ x: 275, y: 282 }, { x: 275, y: 232 });
+  } else if (r2 === 'office') {
+    pts.push({ x: 870, y: 282 }, { x: 870, y: 232 });
+  } else if (r2 === 'fatp') {
+    const doorX = Math.abs(toX - 310) <= Math.abs(toX - 1055) ? 310 : 1055;
+    pts.push({ x: doorX, y: 458 }, { x: doorX, y: 508 });
+  }
+
+  pts.push({ x: toX, y: toY });
+  return pts;
+}
 
 export const FACTORY_SPRITE_KEYS = [
   'player',
@@ -716,6 +794,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
             vy = dy / d;
             p.targetX = null;
             p.targetY = null;
+            p.waypoints = [];
           }
         } else if (vx !== 0 || vy !== 0) {
           const l = Math.hypot(vx, vy);
@@ -723,6 +802,22 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           vy /= l;
           p.targetX = null;
           p.targetY = null;
+          p.waypoints = [];
+        } else if (p.waypoints && p.waypoints.length > 0) {
+          const wp = p.waypoints[0];
+          const dx = wp.x - p.x;
+          const dy = wp.y - p.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 8) {
+            vx = dx / d;
+            vy = dy / d;
+          } else {
+            p.waypoints.shift();
+            if (p.waypoints.length === 0) {
+              p.targetX = null;
+              p.targetY = null;
+            }
+          }
         } else if (p.targetX !== null && p.targetY !== null) {
           const dx = p.targetX - p.x;
           const dy = p.targetY - p.y;
@@ -738,8 +833,11 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
 
         if (vx !== 0 || vy !== 0) {
           isPlayerWalking = true;
-          p.x = Math.max(72, Math.min(FAC_W - 72, p.x + vx * speed * dt));
-          p.y = Math.max(150, Math.min(FAC_H - 44, p.y + vy * speed * dt));
+          const nx = Math.max(72, Math.min(FAC_W - 72, p.x + vx * speed * dt));
+          const ny = Math.max(150, Math.min(FAC_H - 44, p.y + vy * speed * dt));
+          // Axis-separated wall collision so player slides cleanly along walls & walks THROUGH doors!
+          if (!isBlockedByWall(nx, p.y)) p.x = nx;
+          if (!isBlockedByWall(p.x, ny)) p.y = ny;
           if (Math.abs(vx) > 0.1) p.facing = vx > 0 ? 1 : -1;
           p.walkPhase += dt * 14;
 
@@ -865,41 +963,53 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           }
         }
 
-        // 4 Distinct AI Workers Automation Loop!
+        // 4 Distinct AI Workers Automation Loop (walking strictly through doorways!)
+        const sendWorkerTo = (w: AIWorker, tx: number, ty: number) => {
+          w.targetX = tx;
+          w.targetY = ty;
+          w.waypoints = buildFactoryPath(w.x, w.y, tx, ty);
+        };
+
         for (const w of W.workers) {
-          const dx = w.targetX - w.x;
-          const dy = w.targetY - w.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 7) {
-            w.x += (dx / dist) * 185 * dt;
-            w.y += (dy / dist) * 185 * dt;
-            if (Math.abs(dx) > 1) w.facing = dx > 0 ? 1 : -1;
-            w.walkPhase += dt * 12;
-          } else if (w.role === 'material') {
-            // Tiểu Mỹ: Warehouse PCB -> Printer!
-            if (w.taskPhase === 'idle' && !byId.printer.alarm && byId.printer.inputQueue < 2) {
+          if (w.waypoints && w.waypoints.length > 0) {
+            const wp = w.waypoints[0];
+            const dx = wp.x - w.x;
+            const dy = wp.y - w.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 7) {
+              w.x += (dx / dist) * 185 * dt;
+              w.y += (dy / dist) * 185 * dt;
+              if (Math.abs(dx) > 1) w.facing = dx > 0 ? 1 : -1;
+              w.walkPhase += dt * 12;
+              continue;
+            } else {
+              w.x = wp.x;
+              w.y = wp.y;
+              w.waypoints.shift();
+              if (w.waypoints.length > 0) continue;
+            }
+          }
+
+          if (w.role === 'material') {
+            if (w.taskPhase === 'idle' && !byId.printer.alarm && byId.printer.unlocked && byId.printer.inputQueue < 2) {
               w.taskPhase = 'pickup';
-              w.targetX = 130;
-              w.targetY = 230;
+              sendWorkerTo(w, 130, 224);
             } else if (w.taskPhase === 'pickup') {
               w.carried = { id: 'pcb_blank', icon: '🟩', hanzi: 'PCB空板', nameVi: 'Mạch trắng', count: 1, maxStack: 1 };
               w.taskPhase = 'deliver';
-              w.targetX = byId.printer.x;
-              w.targetY = byId.printer.y + 66;
+              sendWorkerTo(w, byId.printer.x, byId.printer.y + 66);
             } else if (w.taskPhase === 'deliver') {
               byId.printer.inputQueue += 1;
               w.carried = null;
               w.taskPhase = 'idle';
             }
           } else if (w.role === 'smt') {
-            // A Cường: Auto-repairs SMT alarms OR moves boards along Printer -> Mounter -> Reflow -> AOI!
             if (w.taskPhase === 'idle') {
               const smtAlarm = (['printer', 'mounter', 'reflow'] as StationId[]).find((id) => byId[id].alarm);
               if (smtAlarm) {
                 w.fromStation = smtAlarm;
                 w.taskPhase = 'repair_pickup';
-                w.targetX = 392;
-                w.targetY = 230;
+                sendWorkerTo(w, 392, 224);
               } else {
                 const hops: [StationId, StationId][] = [
                   ['reflow', 'aoi'],
@@ -907,12 +1017,11 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
                   ['printer', 'mounter'],
                 ];
                 for (const [f, t] of hops) {
-                  if (byId[f].outputCount > 0 && !byId[t].alarm && byId[t].inputQueue < 3) {
+                  if (byId[f].unlocked && byId[t].unlocked && byId[f].outputCount > 0 && !byId[t].alarm && byId[t].inputQueue < 3) {
                     w.fromStation = f;
                     w.toStation = t;
                     w.taskPhase = 'pickup';
-                    w.targetX = byId[f].x;
-                    w.targetY = byId[f].y + 66;
+                    sendWorkerTo(w, byId[f].x, byId[f].y + 66);
                     break;
                   }
                 }
@@ -921,8 +1030,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
               w.carried = { id: 'smt_tool', icon: '🔧', hanzi: '维修', nameVi: 'Sửa SMT', count: 1, maxStack: 1 };
               w.taskPhase = 'repair_fix';
               const target = byId[w.fromStation || 'mounter'];
-              w.targetX = target.x;
-              w.targetY = target.y + 66;
+              sendWorkerTo(w, target.x, target.y + 66);
             } else if (w.taskPhase === 'repair_fix') {
               const target = byId[w.fromStation || 'mounter'];
               target.alarm = null;
@@ -935,8 +1043,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
                 f.outputCount -= 1;
                 w.carried = { ...f.produces, count: 1, maxStack: 1 };
                 w.taskPhase = 'deliver';
-                w.targetX = byId[w.toStation].x;
-                w.targetY = byId[w.toStation].y + 66;
+                sendWorkerTo(w, byId[w.toStation].x, byId[w.toStation].y + 66);
               } else {
                 w.taskPhase = 'idle';
               }
@@ -946,11 +1053,9 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
               w.taskPhase = 'idle';
             }
           } else if (w.role === 'qc') {
-            // Chị Lệ: Moves AOI output -> ASSY (if unlocked) OR Shipping Pallet!
-            if (w.taskPhase === 'idle' && byId.aoi.outputCount > 0) {
+            if (w.taskPhase === 'idle' && byId.aoi.unlocked && byId.aoi.outputCount > 0) {
               w.taskPhase = 'pickup';
-              w.targetX = byId.aoi.x;
-              w.targetY = byId.aoi.y + 66;
+              sendWorkerTo(w, byId.aoi.x, byId.aoi.y + 66);
             } else if (w.taskPhase === 'pickup') {
               if (byId.aoi.outputCount > 0) {
                 byId.aoi.outputCount -= 1;
@@ -958,12 +1063,10 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
                 w.taskPhase = 'deliver';
                 if (byId.assy.unlocked && byId.assy.inputQueue < 3) {
                   w.toStation = 'assy';
-                  w.targetX = byId.assy.x;
-                  w.targetY = byId.assy.y + 66;
+                  sendWorkerTo(w, byId.assy.x, byId.assy.y + 66);
                 } else {
                   w.toStation = 'ship';
-                  w.targetX = 1125;
-                  w.targetY = 605;
+                  sendWorkerTo(w, 1125, 605);
                 }
               } else {
                 w.taskPhase = 'idle';
@@ -975,26 +1078,22 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
               w.taskPhase = 'idle';
             }
           } else if (w.role === 'te') {
-            // A Minh: Automates Zone 2 (ASSY -> TE -> FQC -> Shipping Pallet!)
             if (w.taskPhase === 'idle') {
               if (byId.fqc.unlocked && byId.fqc.outputCount > 0) {
                 w.fromStation = 'fqc';
                 w.toStation = 'ship';
                 w.taskPhase = 'pickup';
-                w.targetX = byId.fqc.x;
-                w.targetY = byId.fqc.y + 66;
+                sendWorkerTo(w, byId.fqc.x, byId.fqc.y + 66);
               } else if (byId.te.unlocked && byId.te.outputCount > 0) {
                 w.fromStation = 'te';
                 w.toStation = byId.fqc.unlocked ? 'fqc' : 'ship';
                 w.taskPhase = 'pickup';
-                w.targetX = byId.te.x;
-                w.targetY = byId.te.y + 66;
+                sendWorkerTo(w, byId.te.x, byId.te.y + 66);
               } else if (byId.assy.unlocked && byId.assy.outputCount > 0 && byId.te.unlocked) {
                 w.fromStation = 'assy';
                 w.toStation = 'te';
                 w.taskPhase = 'pickup';
-                w.targetX = byId.assy.x;
-                w.targetY = byId.assy.y + 66;
+                sendWorkerTo(w, byId.assy.x, byId.assy.y + 66);
               }
             } else if (w.taskPhase === 'pickup' && w.fromStation) {
               const f = byId[w.fromStation];
@@ -1002,13 +1101,8 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
                 f.outputCount -= 1;
                 w.carried = { ...f.produces, count: 1, maxStack: 1 };
                 w.taskPhase = 'deliver';
-                if (w.toStation === 'ship') {
-                  w.targetX = 1125;
-                  w.targetY = 605;
-                } else if (w.toStation) {
-                  w.targetX = byId[w.toStation].x;
-                  w.targetY = byId[w.toStation].y + 66;
-                }
+                if (w.toStation === 'ship') sendWorkerTo(w, 1125, 605);
+                else if (w.toStation) sendWorkerTo(w, byId[w.toStation].x, byId[w.toStation].y + 66);
               } else {
                 w.taskPhase = 'idle';
               }
@@ -1655,8 +1749,11 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
     if (!joystickRef.current.active && downPos.current) {
       const W = worldRef.current;
       const { scale, offsetX, offsetY } = transformRef.current;
-      W.player.targetX = Math.max(72, Math.min(FAC_W - 72, (x - offsetX) / scale));
-      W.player.targetY = Math.max(150, Math.min(FAC_H - 44, (y - offsetY) / scale));
+      const destX = Math.max(72, Math.min(FAC_W - 72, (x - offsetX) / scale));
+      const destY = Math.max(150, Math.min(FAC_H - 44, (y - offsetY) / scale));
+      W.player.targetX = destX;
+      W.player.targetY = destY;
+      W.player.waypoints = buildFactoryPath(W.player.x, W.player.y, destX, destY);
     }
     downPos.current = null;
     joystickRef.current.active = false;
