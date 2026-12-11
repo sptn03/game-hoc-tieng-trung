@@ -156,6 +156,7 @@ export interface FactoryZone {
     | 'ship'
     | 'office'
     | 'upgrades'
+    | 'canteen'
     | 'build_station'
     | 'build_belt_smt'
     | 'build_belt_fatp';
@@ -164,22 +165,26 @@ export interface FactoryZone {
   cost?: number;
 }
 
-export const FAC_W = 1320;
-export const FAC_H = 760;
+export const FAC_W = 1600;
+export const FAC_H = 820;
 const TILE = 48;
 
 // ========== REAL WALL COLLISION & DOORWAY PATHFINDING ==========
 const WALL_RECTS = [
   // Vertical wall between Room 1 (Warehouse) & Room 2 (Office)
   { x1: 734, y1: 96, x2: 754, y2: 262 },
+  // Vertical wall between Main Factory (x=1266) & Right Wing (Canteen/Yard) — Door A (y=318..422), Door B (y=560..664)
+  { x1: 1262, y1: 96, x2: 1280, y2: 320 },
+  { x1: 1262, y1: 420, x2: 1280, y2: 562 },
+  { x1: 1262, y1: 662, x2: 1280, y2: 806 },
   // Horizontal Wall 1 (y=252..264) with Door 1 (220..330) & Door 2 (815..925)
   { x1: 48, y1: 248, x2: 222, y2: 266 },
   { x1: 328, y1: 248, x2: 817, y2: 266 },
   { x1: 923, y1: 248, x2: 1272, y2: 266 },
-  // Horizontal Wall 2 (y=480..492) with Door 3 (250..370) & Door 4 (995..1115)
+  // Horizontal Wall 2 (y=480..492) with Door 3 (250..370) & Door 4 (995..1115) & Right Wing Wall (1272..1552)
   { x1: 48, y1: 476, x2: 252, y2: 494 },
   { x1: 368, y1: 476, x2: 997, y2: 494 },
-  { x1: 1113, y1: 476, x2: 1272, y2: 494 },
+  { x1: 1113, y1: 476, x2: 1552, y2: 494 },
 ];
 
 function isBlockedByWall(x: number, y: number, pad = 10): boolean {
@@ -191,7 +196,8 @@ function isBlockedByWall(x: number, y: number, pad = 10): boolean {
   return false;
 }
 
-function getRoomId(x: number, y: number): 'warehouse' | 'office' | 'smt' | 'fatp' {
+function getRoomId(x: number, y: number): 'warehouse' | 'office' | 'smt' | 'fatp' | 'canteen' | 'yard' {
+  if (x > 1271) return y < 486 ? 'canteen' : 'yard';
   if (y < 258) return x < 744 ? 'warehouse' : 'office';
   if (y < 486) return 'smt';
   return 'fatp';
@@ -206,6 +212,17 @@ function buildFactoryPath(fromX: number, fromY: number, toX: number, toY: number
   let curRoom = r1;
   let curX = fromX;
 
+  // Step 0: Leave right wing (canteen -> smt, yard -> fatp)
+  if (curRoom === 'canteen') {
+    pts.push({ x: 1296, y: 370 }, { x: 1244, y: 370 });
+    curRoom = 'smt';
+    curX = 1244;
+  } else if (curRoom === 'yard') {
+    pts.push({ x: 1296, y: 612 }, { x: 1244, y: 612 });
+    curRoom = 'fatp';
+    curX = 1244;
+  }
+
   // Step 1: Leave top room into SMT hall
   if (curRoom === 'warehouse') {
     pts.push({ x: 275, y: 232 }, { x: 275, y: 282 });
@@ -217,22 +234,29 @@ function buildFactoryPath(fromX: number, fromY: number, toX: number, toY: number
     curX = 870;
   }
 
-  // Step 2: Leave bottom room (FATP) into SMT hall via nearest door
-  if (curRoom === 'fatp' && r2 !== 'fatp') {
+  // Step 2: Leave bottom room (FATP) into SMT hall if needed
+  if (curRoom === 'fatp' && r2 !== 'fatp' && r2 !== 'yard') {
     const doorX = Math.abs(curX - 310) <= Math.abs(curX - 1055) ? 310 : 1055;
     pts.push({ x: doorX, y: 508 }, { x: doorX, y: 458 });
     curRoom = 'smt';
     curX = doorX;
   }
 
-  // Step 3: Enter destination room from SMT hall
+  // Step 3: Enter destination room
   if (r2 === 'warehouse') {
     pts.push({ x: 275, y: 282 }, { x: 275, y: 232 });
   } else if (r2 === 'office') {
     pts.push({ x: 870, y: 282 }, { x: 870, y: 232 });
+  } else if (r2 === 'canteen') {
+    pts.push({ x: 1244, y: 370 }, { x: 1296, y: 370 });
   } else if (r2 === 'fatp') {
     const doorX = Math.abs(toX - 310) <= Math.abs(toX - 1055) ? 310 : 1055;
     pts.push({ x: doorX, y: 458 }, { x: doorX, y: 508 });
+  } else if (r2 === 'yard') {
+    if (curRoom !== 'fatp') {
+      pts.push({ x: 1055, y: 458 }, { x: 1055, y: 508 });
+    }
+    pts.push({ x: 1244, y: 612 }, { x: 1296, y: 612 });
   }
 
   pts.push({ x: toX, y: toY });
@@ -241,26 +265,105 @@ function buildFactoryPath(fromX: number, fromY: number, toX: number, toY: number
 
 export const FACTORY_SPRITE_KEYS = [
   'player',
+  'player_work',
   'worker_material',
   'worker_smt',
   'worker_qc',
+  'worker_qc_sit',
   'worker_te',
+  'worker_te_sit',
+  'worker_assy_sit',
   'director',
+  'director_sit',
   'client_vip',
+  'char_warehouse',
+  'char_iqc',
+  'char_leader',
+  'char_chef',
+  'char_security',
+  'char_pe',
   'm_loader',
   'm_printer',
   'm_mounter',
+  'mach_mounter_pro',
   'm_reflow',
   'm_aoi',
+  'mach_unloader',
+  'mach_agv_robot',
   'conveyor_seg',
   'm_assy',
   'm_te_fixture',
+  'mach_ict_tester',
+  'mach_aging_rack',
   'm_fqc_bench',
   'm_packing',
+  'mach_auto_pack',
   'p_shelf_smd',
   'p_iqc_desk',
   'p_office_desk',
+  'item_pcb_blank',
+  'item_pcb_paste',
+  'item_pcba_chip',
+  'item_phone_main',
+  'item_smartwatch',
+  'item_carton_ok',
+  'item_feeder_reel',
+  'item_solder_jar',
+  'item_stencil',
+  'item_bin_ok',
+  'item_bin_ng',
+  'prop_air_shower',
+  'prop_esd_gate',
+  'prop_locker_esd',
+  'prop_trolley_esd',
+  'prop_forklift',
+  'prop_pallet_raw',
+  'prop_kanban_tv',
+  'prop_whiteboard',
+  'prop_meeting_table',
+  'prop_server_mes',
+  'prop_tool_cabinet',
+  'prop_solder_iron',
+  'prop_microscope',
+  'prop_fire_ext',
+  'prop_ac_unit',
+  'life_canteen_counter',
+  'life_canteen_table',
+  'life_vending',
+  'life_water_dispenser',
+  'life_coffee_bar',
+  'life_sofa_rest',
+  'life_bunk_bed',
+  'life_plant_large',
+  'life_trash_sort',
+  'life_notice_board',
+  'ext_factory_gate',
+  'ext_guard_booth',
+  'ext_truck_container',
+  'ext_van_delivery',
+  'ext_parking_moto',
+  'ext_flag_pole',
+  'ext_tree_outdoor',
+  'ext_sign_esd',
+  'ext_trophy_gold',
+  'ext_cash_stack',
+  'ext_alert_siren',
 ] as const;
+
+const CARRY_ITEM_SPRITE: Partial<Record<CarryItemKind, FactorySpriteKey>> = {
+  pcb_blank: 'item_pcb_blank',
+  pcb_printed: 'item_pcb_paste',
+  pcb_mounted: 'item_pcba_chip',
+  pcb_reflowed: 'item_pcba_chip',
+  smt_ok: 'item_pcba_chip',
+  assy_done: 'item_phone_main',
+  te_pass: 'item_smartwatch',
+  fqc_pass: 'item_carton_ok',
+  feeder_reel: 'item_feeder_reel',
+  solder_paste: 'item_solder_jar',
+  smt_tool: 'item_stencil',
+  te_probe: 'item_bin_ok',
+};
 
 export type FactorySpriteKey = (typeof FACTORY_SPRITE_KEYS)[number];
 const spriteCache: Partial<Record<FactorySpriteKey, HTMLImageElement>> = {};
@@ -467,8 +570,10 @@ export function getActiveZones(W: FactoryWorldRef): FactoryZone[] {
     // Office & Contracts (Top-Right)
     { id: 'zone_office', x: 870, y: 204, radius: 40, label: 'Hợp Đồng', hanzi: '签合同', icon: '📄', kind: 'office' },
     { id: 'zone_upgrades', x: 974, y: 204, radius: 40, label: 'Nâng Cấp', hanzi: '升级/招聘', icon: '⚙️', kind: 'upgrades' },
-    // Packing & Shipping Pallet (Bottom-Right!)
+    // Packing & Shipping Pallet (Bottom-Right of Main Hall)
     { id: 'zone_ship', x: 1145, y: 585, radius: 54, label: 'Xuất Hàng', hanzi: '包装出货', icon: '📦', kind: 'ship' },
+    // Canteen Lunch Counter (Room 5: Canteen & Dormitory)
+    { id: 'zone_canteen', x: 1378, y: 292, radius: 38, label: 'Ăn Cơm', hanzi: '食堂打饭', icon: '🍱', kind: 'canteen' },
   ];
 
   // Build Pads for locked stations (In Founder Mode, you buy every single machine 1-by-1!)
@@ -572,21 +677,29 @@ function drawChibiSprite(
     ctx.restore();
   }
 
-  // Multi-stack carried items
+  // Multi-stack carried items (custom hand-drawn sprites!)
   if (carried && carried.count > 0) {
+    const itemKey = CARRY_ITEM_SPRITE[carried.id];
+    const itemImg = itemKey ? spriteCache[itemKey] : undefined;
     for (let i = 0; i < carried.count; i++) {
       ctx.save();
-      ctx.translate(facing * 25, -26 - i * 11 - bob);
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 2.2;
-      drawRoundRect(ctx, -14, -10, 28, 20, 7);
-      ctx.fill();
-      ctx.stroke();
-      ctx.font = '15px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(carried.icon, 0, 1);
+      ctx.translate(facing * 26, -26 - i * 12 - bob);
+      if (itemImg && itemImg.complete && itemImg.naturalWidth > 0) {
+        const ih = 24;
+        const iw = ih * (itemImg.naturalWidth / itemImg.naturalHeight);
+        ctx.drawImage(itemImg, -iw / 2, -ih / 2, iw, ih);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 2.2;
+        drawRoundRect(ctx, -14, -10, 28, 20, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(carried.icon, 0, 1);
+      }
       ctx.restore();
     }
     if (carried.count > 1) {
@@ -1177,8 +1290,8 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       drawRoundRect(ctx, TILE - 18, 8, FAC_W - TILE * 2 + 36, FAC_H - 6, 18);
       ctx.fill();
 
-      // ========== DISTINCT FLOORING FOR EACH OF THE 4 ROOMS ==========
-      // Room 1 (Top-Left: x 48..740, y 96..256): Warehouse Concrete Tiles
+      // ========== DISTINCT FLOORING FOR EACH OF THE 6 ZONES ==========
+      // Room 1 (Top-Left: x 48..744, y 96..258): Warehouse Concrete Tiles
       for (let ty = 2; ty * TILE < 258; ty++) {
         for (let tx = 1; tx * TILE < 744; tx++) {
           ctx.fillStyle = (tx + ty) % 2 === 0 ? '#ebeae6' : '#e2e0da';
@@ -1188,41 +1301,65 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         }
       }
 
-      // Room 2 (Top-Right: x 744..1272, y 96..256): Warm Oak-Wood Office Floor!
+      // Room 2 (Top-Mid: x 744..1272, y 96..258): Warm Oak-Wood Office Floor!
       ctx.fillStyle = '#f3e5cf';
-      ctx.fillRect(744, 96, FAC_W - TILE - 744, 162);
+      ctx.fillRect(744, 96, 1272 - 744, 162);
       ctx.strokeStyle = 'rgba(180, 130, 80, 0.22)';
       ctx.lineWidth = 1.2;
       for (let py = 112; py < 258; py += 18) {
         ctx.beginPath();
         ctx.moveTo(744, py);
-        ctx.lineTo(FAC_W - TILE, py);
+        ctx.lineTo(1272, py);
         ctx.stroke();
       }
 
-      // Room 3 (Middle: x 48..1272, y 258..486): SMT Cleanroom Mint-ESD Tiles
+      // Room 3 (Middle-Main: x 48..1272, y 258..486): SMT Cleanroom Mint-ESD Tiles
       for (let ty = 5; ty * TILE < 486; ty++) {
         const y0 = Math.max(258, ty * TILE);
         const th = Math.min(TILE - (y0 - ty * TILE), 486 - y0);
         if (th <= 0) continue;
-        for (let tx = 1; tx * TILE < FAC_W - TILE; tx++) {
+        for (let tx = 1; tx * TILE < 1272; tx++) {
           ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f4faf7' : '#e7f3ee';
-          const tw = Math.min(TILE, FAC_W - TILE - tx * TILE);
+          const tw = Math.min(TILE, 1272 - tx * TILE);
           ctx.fillRect(tx * TILE, y0, tw, th);
         }
       }
 
-      // Room 4 (Bottom: x 48..1272, y 486..746): ASSY, TE Test & Packing Cool-Blue ESD Tiles
+      // Room 4 (Bottom-Main: x 48..1272, y 486..806): ASSY, TE Test & Packing Cool-Blue ESD Tiles
       for (let ty = 10; ty * TILE < FAC_H - 14; ty++) {
         const y0 = Math.max(486, ty * TILE);
         const th = Math.min(TILE - (y0 - ty * TILE), FAC_H - 14 - y0);
         if (th <= 0) continue;
-        for (let tx = 1; tx * TILE < FAC_W - TILE; tx++) {
+        for (let tx = 1; tx * TILE < 1272; tx++) {
           ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f1f5fb' : '#e4ecf7';
-          const tw = Math.min(TILE, FAC_W - TILE - tx * TILE);
+          const tw = Math.min(TILE, 1272 - tx * TILE);
           ctx.fillRect(tx * TILE, y0, tw, th);
         }
       }
+
+      // Room 5 (Top-Right Wing: x 1272..1552, y 96..486): Canteen & Dormitory Warm Cream Tiles
+      for (let ty = 2; ty * TILE < 486; ty++) {
+        const y0 = Math.max(96, ty * TILE);
+        const th = Math.min(TILE - (y0 - ty * TILE), 486 - y0);
+        if (th <= 0) continue;
+        for (let tx = 26; tx * TILE < FAC_W - TILE; tx++) {
+          const x0 = Math.max(1272, tx * TILE);
+          const tw = Math.min(TILE - (x0 - tx * TILE), FAC_W - TILE - x0);
+          if (tw <= 0) continue;
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#fdf6ec' : '#f5ead8';
+          ctx.fillRect(x0, y0, tw, th);
+        }
+      }
+
+      // Room 6 (Bottom-Right Wing: x 1272..1552, y 486..806): Factory Gate & Container Yard Asphalt
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(1272, 486, FAC_W - TILE - 1272, FAC_H - 14 - 486);
+      // Yellow loading bay road markings
+      ctx.strokeStyle = 'rgba(234, 179, 8, 0.72)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 8]);
+      ctx.strokeRect(1292, 540, 240, 240);
+      ctx.setLineDash([]);
 
       // Top Cleanroom Wall
       const wallGrad = ctx.createLinearGradient(0, 0, 0, TILE * 2);
@@ -1276,21 +1413,44 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       ctx.fillStyle = '#bae6fd';
       ctx.fillRect(741, 106, 6, 140);
 
+      // Vertical Wall separating Main Factory (x=1266) & Right Wing (Canteen/Yard) with 2 side doorways!
+      const drawVWall = (x: number, y1: number, y2: number) => {
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x, y1, 12, y2 - y1);
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillRect(x + 3, y1 + 4, 6, Math.max(0, y2 - y1 - 8));
+      };
+      drawVWall(1266, 96, 320);
+      // Side Door A (Canteen entrance y=320..420)
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(1266, 320, 12, 100);
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1267, 322, 10, 96);
+      drawVWall(1266, 420, 562);
+      // Side Door B (Shipping Yard entrance y=562..662)
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(1266, 562, 12, 100);
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1267, 564, 10, 96);
+      drawVWall(1266, 662, FAC_H - 14);
+
       // Horizontal Wall between Top Rooms (Warehouse/Office) & Room 3 (SMT) — with 2 wide doorways!
       drawHWall(48, 220, 252, true);
       drawDoorThreshold(220, 252, 110, '🚪 物料通道');
       drawHWall(330, 815, 252, true);
       drawDoorThreshold(815, 252, 110, '🚪 办公室门');
-      drawHWall(925, FAC_W - TILE, 252, true);
+      drawHWall(925, 1272, 252, true);
 
-      // Horizontal Glass Cleanroom Wall between Room 3 (SMT) & Room 4 (ASSY/TE/Packing) — with 2 wide airlock doors!
+      // Horizontal Glass Cleanroom Wall between Room 3 (SMT) & Room 4 (ASSY/TE/Packing) + Right Wing!
       drawHWall(48, 250, 480, true);
       drawDoorThreshold(250, 480, 120, '🚪 风淋通道');
       drawHWall(370, 995, 480, true);
       drawDoorThreshold(995, 480, 120, '🚪 出货通道');
       drawHWall(1115, FAC_W - TILE, 480, true);
 
-      // Room Plaques mounted neatly on each room!
+      // Room Plaques mounted neatly on each of the 6 rooms!
       const drawRoomPlaque = (x: number, y: number, text: string, bg: string) => {
         ctx.font = 'bold 10.5px "Be Vietnam Pro", sans-serif';
         const w = ctx.measureText(text).width + 18;
@@ -1305,6 +1465,8 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       drawRoomPlaque(766, 104, '🏢 PHÒNG 2: CHỦ QUẢN & HỢP ĐỒNG OEM (办公室)', '#b45309');
       drawRoomPlaque(62, 270, '⚡ PHÒNG 3: XƯỞNG SẠCH SMT (SMT无尘车间)', '#0369a1');
       drawRoomPlaque(62, 498, '🔬 PHÒNG 4: LẮP RÁP ASSY • TEST TE • FQC & XUẤT HÀNG', '#6d28d9');
+      drawRoomPlaque(1288, 104, '🍱 PHÒNG 5: CĂNG-TIN & KTX (食堂宿舍)', '#ea580c');
+      drawRoomPlaque(1288, 498, '🚚 KHU 6: CỔNG XƯỞNG & CONTAINER', '#0f766e');
 
       // LED Kanban Board
       ctx.fillStyle = '#0f172a';
@@ -1395,9 +1557,17 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         }
 
         if (z.kind !== 'ship') {
+          const zSpriteKey = z.itemId ? CARRY_ITEM_SPRITE[z.itemId] : undefined;
+          const zImg = zSpriteKey ? spriteCache[zSpriteKey] : undefined;
           ctx.textAlign = 'center';
-          ctx.font = '16px sans-serif';
-          ctx.fillText(z.icon, 0, -4);
+          if (zImg && zImg.complete && zImg.naturalWidth > 0) {
+            const ih = 22;
+            const iw = ih * (zImg.naturalWidth / zImg.naturalHeight);
+            ctx.drawImage(zImg, -iw / 2, -22, iw, ih);
+          } else {
+            ctx.font = '16px sans-serif';
+            ctx.fillText(z.icon, 0, -4);
+          }
           ctx.fillStyle = '#0f172a';
           ctx.font = 'bold 10px "Noto Sans SC", sans-serif';
           ctx.fillText(z.hanzi, 0, 10);
@@ -1408,21 +1578,29 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         ctx.restore();
       }
 
-      // Cash Bundles
+      // Cash Bundles (custom hand-drawn ext_cash_stack.png!)
       for (const cb of W.cashBundles) {
         const bounce = Math.sin(cb.age * 5.5) * 3.5;
         ctx.save();
         ctx.translate(cb.x, cb.y + bounce);
-        ctx.fillStyle = '#22c55e';
-        ctx.strokeStyle = '#14532d';
-        ctx.lineWidth = 2;
-        drawRoundRect(ctx, -18, -10, 36, 20, 5);
+        const cashImg = spriteCache.ext_cash_stack;
+        if (cashImg && cashImg.complete && cashImg.naturalWidth > 0) {
+          ctx.drawImage(cashImg, -20, -16, 40, 29);
+        } else {
+          ctx.fillStyle = '#22c55e';
+          ctx.strokeStyle = '#14532d';
+          ctx.lineWidth = 2;
+          drawRoundRect(ctx, -18, -10, 36, 20, 5);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#14532d';
+        drawRoundRect(ctx, -18, 8, 36, 14, 5);
         ctx.fill();
-        ctx.stroke();
         ctx.fillStyle = '#fef08a';
-        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(`¥${cb.amount}`, 0, 4);
+        ctx.fillText(`¥${cb.amount}`, 0, 18.5);
         ctx.restore();
       }
 
@@ -1435,19 +1613,132 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         ctx.stroke();
       }
 
-      // ========== DEPTH-SORTED CUSTOM SPRITES ==========
+      // ========== DEPTH-SORTED CUSTOM SPRITES (120-ASSET STUDIO PACK) ==========
       const renderables: Array<{ y: number; draw: () => void }> = [];
+      const drawProp = (key: FactorySpriteKey, x: number, y: number, w: number, h: number) => {
+        const im = spriteCache[key];
+        if (im && im.complete && im.naturalWidth > 0) {
+          ctx.drawImage(im, x, y, w, h);
+        }
+      };
 
-      // Custom Warehouse SMD Shelf (p_shelf_smd.png) & IQC Desk (p_iqc_desk.png)
+      // ROOM 1 (Warehouse & IQC): Shelves, Pallet, ESD Trolley, Lockers, IQC Desk, Warehouse Keeper & IQC Inspector
       renderables.push({
         y: 168,
         draw: () => {
-          if (spriteCache.p_shelf_smd?.complete) {
-            ctx.drawImage(spriteCache.p_shelf_smd, 92, 104, 68, 92);
-          }
-          if (spriteCache.p_iqc_desk?.complete) {
-            ctx.drawImage(spriteCache.p_iqc_desk, 598, 126, 98, 98);
-          }
+          drawProp('p_shelf_smd', 58, 102, 58, 78);
+          drawProp('prop_pallet_raw', 132, 122, 58, 58);
+          drawProp('prop_locker_esd', 494, 104, 52, 82);
+          drawProp('prop_trolley_esd', 546, 120, 52, 66);
+          drawProp('p_iqc_desk', 606, 124, 96, 96);
+          drawProp('prop_fire_ext', 696, 134, 40, 36);
+          drawChibiSprite(ctx, 106, 162, 'char_warehouse', 0, false, now, 1, null, '仓管 (Thủ Kho)', 'rgba(71, 85, 105, 0.9)');
+          drawChibiSprite(ctx, 648, 214, 'char_iqc', 0, false, now, -1, null, 'IQC来料检', 'rgba(13, 148, 136, 0.9)');
+        },
+      });
+
+      // ROOM 2 (Director Office): Meeting Table, MES Server, Coffee Bar, Notice Board, Office Desk, Seated Director Wang & VIP Client
+      renderables.push({
+        y: 196,
+        draw: () => {
+          drawProp('prop_server_mes', 754, 126, 42, 68);
+          drawProp('life_coffee_bar', 804, 128, 54, 60);
+          drawProp('life_notice_board', 874, 126, 68, 40);
+          drawProp('prop_meeting_table', 958, 128, 86, 66);
+          drawProp('p_office_desk', 1068, 128, 122, 110);
+          drawProp('ext_trophy_gold', 1110, 118, 30, 34);
+          drawProp('life_plant_large', 1212, 118, 48, 62);
+          drawChibiSprite(ctx, 1064, 196, 'director_sit', 0, false, now, 1, null, '王厂长 (Sếp)', 'rgba(30, 58, 138, 0.92)');
+          drawChibiSprite(ctx, 1188, 208, 'client_vip', 0, false, now, -1, null, '客户 (Khách OEM)', 'rgba(180, 83, 9, 0.92)');
+        },
+      });
+
+      // ROOM 3 (SMT Cleanroom): Air Shower, ESD Gate, Kanban TV, Whiteboard, AC Unit, Unloader, Line Leader, Patrolling AGV Robot!
+      renderables.push({
+        y: 310,
+        draw: () => {
+          drawProp('prop_esd_gate', 56, 294, 58, 68);
+          drawProp('prop_ac_unit', 56, 396, 36, 78);
+          drawProp('prop_kanban_tv', 432, 266, 74, 62);
+          drawProp('prop_whiteboard', 704, 266, 50, 62);
+          drawProp('ext_sign_esd', 1184, 286, 40, 52);
+          drawProp('mach_unloader', 1152, 318, 72, 104);
+          drawChibiSprite(ctx, 748, 310, 'char_leader', 0, false, now, -1, null, '线长 (Tổ Trưởng)', 'rgba(219, 39, 119, 0.9)');
+        },
+      });
+
+      // Patrolling AGV Robot in SMT Cleanroom when Auto-Belt SMT is active!
+      if (W.autoBeltSMT) {
+        const agvX = 280 + ((Math.sin(now * 0.0012) + 1) / 2) * 760;
+        renderables.push({
+          y: 448,
+          draw: () => {
+            drawProp('mach_agv_robot', agvX - 32, 412, 64, 54);
+          },
+        });
+      }
+
+      // Air Shower Booth near Door 3 (sits cleanly inside Room 3 above the partition wall)
+      renderables.push({
+        y: 468,
+        draw: () => {
+          drawProp('prop_air_shower', 184, 410, 56, 68);
+        },
+      });
+
+      // ROOM 4 (ASSY / TE / FQC / Packing): Extra 5S Equipment, Aging Rack, Microscope, Rework Solder Bench, Tool Cabinet, NG Bin!
+      renderables.push({
+        y: 720,
+        draw: () => {
+          drawProp('prop_solder_iron', 78, 546, 78, 72);
+          drawProp('prop_tool_cabinet', 74, 650, 54, 68);
+          drawProp('mach_aging_rack', 160, 648, 54, 82);
+          drawProp('mach_ict_tester', 456, 656, 48, 80);
+          drawProp('prop_microscope', 714, 668, 52, 66);
+          drawProp('item_bin_ng', 918, 684, 42, 34);
+          drawProp('life_trash_sort', 984, 676, 56, 58);
+          drawChibiSprite(ctx, 134, 622, 'char_pe', 0, false, now, 1, null, 'PE工程师', 'rgba(79, 70, 229, 0.9)');
+        },
+      });
+
+      // ROOM 5 (Canteen & Dormitory Wing — x 1272..1552, y 96..480): Food Counter, Auntie Chef, Dining Table, Vending, Water Cooler, Bunk Bed, Sofa!
+      renderables.push({
+        y: 260,
+        draw: () => {
+          drawProp('life_canteen_counter', 1300, 148, 128, 106);
+          drawProp('life_vending', 1468, 136, 58, 88);
+          drawProp('life_water_dispenser', 1516, 152, 34, 78);
+          drawChibiSprite(ctx, 1368, 224, 'char_chef', 0, false, now, 1, null, '食堂阿姨 (Cô Bếp)', 'rgba(234, 88, 12, 0.92)');
+        },
+      });
+      renderables.push({
+        y: 410,
+        draw: () => {
+          drawProp('life_canteen_table', 1296, 336, 108, 72);
+          drawProp('life_bunk_bed', 1438, 304, 96, 112);
+          drawProp('life_sofa_rest', 1420, 412, 92, 64);
+          drawProp('life_plant_large', 1284, 416, 44, 58);
+        },
+      });
+
+      // ROOM 6 (Factory Gate & Container Shipping Yard — x 1272..1552, y 486..806): Container Semi-Truck, Delivery Van, Forklift, Guardhouse, Security Guard, Gate, Flagpole, Trees!
+      renderables.push({
+        y: 620,
+        draw: () => {
+          drawProp('ext_truck_container', 1304, 536, 178, 116);
+          drawProp('prop_forklift', 1478, 578, 66, 60);
+          drawProp('ext_tree_outdoor', 1502, 518, 48, 50);
+        },
+      });
+      renderables.push({
+        y: 745,
+        draw: () => {
+          drawProp('ext_van_delivery', 1284, 672, 94, 90);
+          drawProp('ext_guard_booth', 1456, 650, 88, 86);
+          drawProp('ext_factory_gate', 1368, 706, 98, 92);
+          drawProp('ext_flag_pole', 1514, 690, 42, 62);
+          drawProp('ext_parking_moto', 1282, 744, 74, 60);
+          drawChibiSprite(ctx, 1444, 742, 'char_security', 0, false, now, -1, null, '保安 (Bảo Vệ)', 'rgba(15, 118, 110, 0.92)');
         },
       });
 
@@ -1455,9 +1746,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       renderables.push({
         y: 365,
         draw: () => {
-          if (spriteCache.m_loader?.complete) {
-            ctx.drawImage(spriteCache.m_loader, 118, 294, 92, 124);
-          }
+          drawProp('m_loader', 118, 294, 92, 124);
           ctx.fillStyle = '#0f172a';
           drawRoundRect(ctx, 118, 412, 92, 18, 6);
           ctx.fill();
@@ -1468,13 +1757,11 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         },
       });
 
-      // Custom Packing & Shipping Pallet (m_packing.png) at bottom-right!
+      // Custom Packing & Shipping Pallet (m_packing.png + mach_auto_pack.png) at bottom-right!
       renderables.push({
         y: 595,
         draw: () => {
-          if (spriteCache.m_packing?.complete) {
-            ctx.drawImage(spriteCache.m_packing, 1084, 514, 122, 120);
-          }
+          drawProp(W.autoBeltFATP ? 'mach_auto_pack' : 'm_packing', 1084, 514, 122, 120);
           ctx.fillStyle = '#059669';
           drawRoundRect(ctx, 1084, 632, 122, 20, 7);
           ctx.fill();
@@ -1482,18 +1769,6 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           ctx.font = 'bold 10.5px "Noto Sans SC", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('📦 包装出货 • Xuất Hàng', 1145, 646);
-        },
-      });
-
-      // Office Desk (p_office_desk.png) + Director Wang (director.png) + VIP Client (client_vip.png)!
-      renderables.push({
-        y: 196,
-        draw: () => {
-          if (spriteCache.p_office_desk?.complete) {
-            ctx.drawImage(spriteCache.p_office_desk, 1068, 128, 122, 110);
-          }
-          drawChibiSprite(ctx, 1064, 198, 'director', 0, false, now, 1, null, '王厂长 (Sếp)', 'rgba(30, 58, 138, 0.9)');
-          drawChibiSprite(ctx, 1186, 208, 'client_vip', 0, false, now, -1, null, '客户 (Khách OEM)', 'rgba(180, 83, 9, 0.9)');
         },
       });
 
@@ -1513,27 +1788,33 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
             ctx.ellipse(0, st.drawH / 2 - 12, st.drawW / 2 - 4, 16, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            const img = spriteCache[st.sprite];
+            const activeSpriteKey: FactorySpriteKey =
+              st.id === 'mounter' && W.autoBeltSMT ? 'mach_mounter_pro' : st.sprite;
+            const img = spriteCache[activeSpriteKey];
             if (img && img.complete && img.naturalWidth > 0) {
               // Subtle working hum vibration while processing!
               const hum = st.processing && !isAlarm ? Math.sin(now * 0.05) * 1.2 : 0;
               ctx.drawImage(img, -st.drawW / 2 + hum, -st.drawH / 2, st.drawW, st.drawH);
             }
 
-            // Status LED Beacon Dot
-            ctx.fillStyle = isAlarm
-              ? Math.sin(now * 0.015) > 0
-                ? '#ef4444'
-                : '#7f1d1d'
-              : st.processing
-              ? '#22c55e'
-              : '#eab308';
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(st.drawW / 2 - 10, -st.drawH / 2 + 12, 7, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+            // Status LED Beacon Dot or Custom Alert Siren!
+            if (isAlarm && spriteCache.ext_alert_siren?.complete) {
+              ctx.drawImage(spriteCache.ext_alert_siren, st.drawW / 2 - 22, -st.drawH / 2 - 14, 22, 42);
+            } else {
+              ctx.fillStyle = isAlarm
+                ? Math.sin(now * 0.015) > 0
+                  ? '#ef4444'
+                  : '#7f1d1d'
+                : st.processing
+                ? '#22c55e'
+                : '#eab308';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(st.drawW / 2 - 10, -st.drawH / 2 + 12, 7, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
 
             // Input Queue Badge
             if (st.inputQueue > 0) {
@@ -1612,17 +1893,25 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         });
       }
 
-      // Hired AI Workers (4 custom ESD sprites!)
+      // Hired AI Workers (switch to seated pose when idle at station!)
       for (const w of W.workers) {
         const wMoving = Math.hypot(w.targetX - w.x, w.targetY - w.y) > 7;
+        let wSprite: FactorySpriteKey = w.spriteKey;
+        if (!wMoving && w.taskPhase === 'idle') {
+          if (w.role === 'qc') wSprite = 'worker_qc_sit';
+          else if (w.role === 'te') wSprite = 'worker_te_sit';
+        }
         renderables.push({
           y: w.y,
           draw: () =>
-            drawChibiSprite(ctx, w.x, w.y, w.spriteKey, w.walkPhase, wMoving, now, w.facing, w.carried, `${w.nameVi} (${w.nameZh})`, 'rgba(22, 163, 74, 0.9)'),
+            drawChibiSprite(ctx, w.x, w.y, wSprite, w.walkPhase, wMoving, now, w.facing, w.carried, `${w.nameVi} (${w.nameZh})`, 'rgba(22, 163, 74, 0.9)'),
         });
       }
 
-      // Player Character (player.png!)
+      // Player Character (switches to player_work.png when operating a machine!)
+      const nearWorkingStation =
+        !isPlayerWalking &&
+        W.stations.some((st) => st.unlocked && st.processing && Math.hypot(W.player.x - st.x, W.player.y - (st.y + 66)) < 58);
       renderables.push({
         y: W.player.y,
         draw: () =>
@@ -1630,7 +1919,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
             ctx,
             W.player.x,
             W.player.y,
-            'player',
+            nearWorkingStation ? 'player_work' : 'player',
             W.player.walkPhase,
             isPlayerWalking,
             now,

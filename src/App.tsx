@@ -566,6 +566,21 @@ export default function App() {
         W.player.targetY = null;
         setUpgradesInitialTab('all');
         setShowUpgrades(true);
+      } else if (zone.kind === 'canteen') {
+        const phrases = [
+          { zh: '阿姨，来一份红烧肉和米饭！', py: 'Āyí, lái yī fèn hóngshāoròu hé mǐfàn!', vi: 'Cô ơi, cho cháu 1 suất thịt kho tàu và cơm!' },
+          { zh: '多加一点青菜，谢谢阿姨！', py: 'Duō jiā yīdiǎn qīngcài, xièxie āyí!', vi: 'Cho thêm chút rau xanh, cảm ơn cô ạ!' },
+          { zh: '请问今天食堂有什么汤？', py: 'Qǐngwèn jīntiān shítáng yǒu shénme tāng?', vi: 'Cho hỏi hôm nay căng-tin có canh gì ạ?' },
+          { zh: '刷厂牌打饭，吃饱再加班！', py: 'Shuā chǎngpái dǎfàn, chībǎo zài jiābān!', vi: 'Quẹt thẻ xưởng lấy cơm, ăn no rồi tăng ca!' },
+        ];
+        const line = phrases[Math.floor(Math.random() * phrases.length)];
+        playSfx('ding', muted);
+        if (!muted) speakChinese(line.zh, 0.88);
+        spawnParticles(W, zone.x, zone.y - 14, 14, ['#fb923c', '#facc15', '#4ade80'], 90, 'circle');
+        W.player.emote = { text: '🍱', timer: 2.5 };
+        awardSkillXp('listening', 6);
+        awardSkillXp('speaking', 6);
+        showToast(`🍱 Căng-tin: ${line.zh} (${line.py}) — ${line.vi}`, 'ok');
       } else if (zone.kind === 'build_station' && zone.stationId && zone.cost) {
         if (W.money >= zone.cost) {
           setMoney((m) => m - zone.cost!);
@@ -820,7 +835,7 @@ export default function App() {
             </div>
             <div className="text-center sm:text-left">
               <span className="inline-block px-3 py-1 rounded-full bg-sky-100 border border-sky-300 text-sky-800 text-xs font-extrabold mb-1.5">
-                🏭 4 Phòng Riêng Biệt • 20 Asset Độc Quyền • Học Tiếng Trung
+                🏭 6 Khu Vực Thực Tế • 120 Asset Độc Quyền • Học Tiếng Trung
               </span>
               <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
                 CÔNG XƯỞNG ĐIỆN TỬ 4.0
@@ -870,20 +885,20 @@ export default function App() {
           </div>
 
           <div className="grid grid-cols-4 gap-2 text-center">
-            <div className="rounded-xl bg-white border border-slate-200 p-2">
-              <Headphones className="w-4 h-4 text-sky-600 mx-auto mb-0.5" />
+            <div className="rounded-xl bg-white border border-slate-200 p-2 flex flex-col items-center">
+              <img src="/sprites/factory/ui_icon_listening.png" alt="Nghe" className="w-8 h-8 object-contain mb-0.5" />
               <div className="text-[11px] font-bold">Nghe công đoạn</div>
             </div>
-            <div className="rounded-xl bg-white border border-slate-200 p-2">
-              <Mic className="w-4 h-4 text-emerald-600 mx-auto mb-0.5" />
+            <div className="rounded-xl bg-white border border-slate-200 p-2 flex flex-col items-center">
+              <img src="/sprites/factory/ui_icon_speaking.png" alt="Nói" className="w-8 h-8 object-contain mb-0.5" />
               <div className="text-[11px] font-bold">Báo cáo Sếp</div>
             </div>
-            <div className="rounded-xl bg-white border border-slate-200 p-2">
-              <Eye className="w-4 h-4 text-amber-600 mx-auto mb-0.5" />
+            <div className="rounded-xl bg-white border border-slate-200 p-2 flex flex-col items-center">
+              <img src="/sprites/factory/ui_icon_reading.png" alt="Đọc" className="w-8 h-8 object-contain mb-0.5" />
               <div className="text-[11px] font-bold">AOI & Hợp đồng</div>
             </div>
-            <div className="rounded-xl bg-white border border-slate-200 p-2">
-              <PenTool className="w-4 h-4 text-indigo-600 mx-auto mb-0.5" />
+            <div className="rounded-xl bg-white border border-slate-200 p-2 flex flex-col items-center">
+              <img src="/sprites/factory/ui_icon_writing.png" alt="Viết" className="w-8 h-8 object-contain mb-0.5" />
               <div className="text-[11px] font-bold">Viết & Pinyin</div>
             </div>
           </div>
@@ -944,14 +959,32 @@ export default function App() {
             type="button"
             onClick={() => setShowNotebook(true)}
             style={{ backgroundColor: currentRank.badgeColor }}
-            className="px-3.5 py-1.5 rounded-2xl border-b-3 border-black/25 text-white shadow-md text-xs font-black flex flex-col items-start cursor-pointer"
+            className="px-3 py-1.5 rounded-2xl border-b-3 border-black/25 text-white shadow-md text-xs font-black flex items-center gap-2 cursor-pointer"
           >
-            <div className="inline-flex items-center gap-1.5">
-              <Award className="w-3.5 h-3.5" />
-              R{currentRank.level}: {currentRank.code} ({currentRank.titleZh})
-            </div>
-            <div className="w-full h-1.5 bg-black/25 rounded-full mt-1 overflow-hidden">
-              <div className="h-full bg-amber-300 transition-all" style={{ width: `${rankProgressPct}%` }} />
+            <img
+              src={`/sprites/factory/ui_badge_${
+                currentRank.level === 1
+                  ? 'op'
+                  : currentRank.level === 2
+                  ? 'qc'
+                  : currentRank.level === 3
+                  ? 'smt'
+                  : currentRank.level === 4
+                  ? 'te'
+                  : currentRank.level === 5
+                  ? 'leader'
+                  : 'boss'
+              }.png`}
+              alt={currentRank.code}
+              className="w-7 h-7 object-contain drop-shadow"
+            />
+            <div className="flex flex-col items-start">
+              <div>
+                R{currentRank.level}: {currentRank.code} ({currentRank.titleZh})
+              </div>
+              <div className="w-full h-1.5 bg-black/25 rounded-full mt-1 overflow-hidden">
+                <div className="h-full bg-amber-300 transition-all" style={{ width: `${rankProgressPct}%` }} />
+              </div>
             </div>
           </button>
 
@@ -959,8 +992,9 @@ export default function App() {
             <Calendar className="w-3.5 h-3.5 text-amber-300" />
             Ngày {day}/30 • KPI {boardsToday}/{getDailyKpiTarget(day)}
           </div>
-          <div className="px-3.5 py-2 rounded-2xl bg-white/95 border-2 border-emerald-400 border-b-4 shadow-md text-sm font-mono-num font-black text-emerald-700">
-            💵 {money}¥
+          <div className="px-3 py-1.5 rounded-2xl bg-white/95 border-2 border-emerald-400 border-b-4 shadow-md text-sm font-mono-num font-black text-emerald-700 inline-flex items-center gap-1.5">
+            <img src="/sprites/factory/ext_cash_stack.png" alt="CNY" className="w-5 h-5 object-contain" />
+            {money}¥
           </div>
 
           {streak >= 2 && (
@@ -976,10 +1010,22 @@ export default function App() {
             onClick={() => setShowNotebook(true)}
             className="px-2.5 py-1 rounded-xl bg-white/90 border border-slate-300 shadow-sm text-[11px] font-bold text-slate-700 inline-flex items-center gap-2 cursor-pointer"
           >
-            <span className="text-sky-700">🎧 L{skills.listening.level}</span>
-            <span className="text-emerald-700">🗣️ L{skills.speaking.level}</span>
-            <span className="text-amber-700">📖 L{skills.reading.level}</span>
-            <span className="text-indigo-700">✍️ L{skills.writing.level}</span>
+            <span className="text-sky-700 inline-flex items-center gap-1">
+              <img src="/sprites/factory/ui_icon_listening.png" alt="L" className="w-4 h-4 object-contain" />
+              L{skills.listening.level}
+            </span>
+            <span className="text-emerald-700 inline-flex items-center gap-1">
+              <img src="/sprites/factory/ui_icon_speaking.png" alt="S" className="w-4 h-4 object-contain" />
+              L{skills.speaking.level}
+            </span>
+            <span className="text-amber-700 inline-flex items-center gap-1">
+              <img src="/sprites/factory/ui_icon_reading.png" alt="R" className="w-4 h-4 object-contain" />
+              L{skills.reading.level}
+            </span>
+            <span className="text-indigo-700 inline-flex items-center gap-1">
+              <img src="/sprites/factory/ui_icon_writing.png" alt="W" className="w-4 h-4 object-contain" />
+              L{skills.writing.level}
+            </span>
           </button>
           {activeContract && (
             <button

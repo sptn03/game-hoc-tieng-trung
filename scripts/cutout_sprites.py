@@ -9,7 +9,9 @@ Output transparent PNGs are automatically saved to: public/sprites/factory/
 
 import glob
 import os
+import sys
 from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -146,7 +148,25 @@ def process_sprite(src_path: str, dst_path: str, max_dim: int):
     print(f"[OK:{mode}] {os.path.basename(src_path)} -> public/sprites/factory/{os.path.basename(dst_path)} {img.size}")
 
 
+def get_target_size(stem: str) -> int:
+    if stem in CHAR_NAMES or stem.startswith("char_") or stem.endswith("_sit") or stem.endswith("_work"):
+        return 256
+    if stem.startswith("item_") or stem.startswith("ui_"):
+        return 160
+    if (
+        stem in {"ext_truck_container", "ext_factory_gate", "mach_wave_solder", "m_reflow"}
+        or stem.startswith(("ext_truck", "ext_gate", "mach_reflow"))
+    ):
+        return 460
+    return 340
+
+
+def _run_job(args):
+    process_sprite(*args)
+
+
 def main():
+    force = "--force" in sys.argv[1:]
     files = sorted(
         f
         for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp")
@@ -156,13 +176,29 @@ def main():
         print(f"Chưa thấy ảnh nào trong {RAW_DIR}/. Hãy bỏ ảnh raw vào đó rồi chạy lại lệnh này!")
         return
 
+    jobs = []
+    skipped = 0
     for src in files:
         stem = os.path.splitext(os.path.basename(src))[0].lower()
-        max_dim = 256 if stem in CHAR_NAMES else 340
+        max_dim = get_target_size(stem)
         dst = os.path.join(OUT_DIR, f"{stem}.png")
-        process_sprite(src, dst, max_dim)
+        if (
+            not force
+            and os.path.exists(dst)
+            and os.path.getsize(dst) > 0
+            and os.path.getmtime(dst) >= os.path.getmtime(src)
+        ):
+            skipped += 1
+            continue
+        jobs.append((src, dst, max_dim))
 
-    print(f"\nHoàn tất tách nền {len(files)} sprite vào public/sprites/factory/!")
+    if jobs:
+        with ProcessPoolExecutor() as ex:
+            list(ex.map(_run_job, jobs))
+
+    print(
+        f"\nHoàn tất tách nền {len(jobs)} sprite mới ({skipped} giữ nguyên) vào public/sprites/factory/!"
+    )
 
 
 if __name__ == "__main__":
