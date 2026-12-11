@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Raw uncropped 4MB source images (optimized sprites live in public/sprites/factory/)
+raw_assets/
+
+# Env & local files
+.env
+.env.local
+.DS_Store
+*.log

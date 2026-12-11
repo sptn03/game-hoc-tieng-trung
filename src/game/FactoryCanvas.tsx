@@ -1,0 +1,1677 @@
+import React, { useEffect, useRef } from 'react';
+import { ALARMS } from '../data/factoryCurriculum';
+import { AlarmTypeId, MachineStageId, SupplyItemId } from '../types/factory';
+
+export type CarryItemKind =
+  | 'pcb_blank'     // 🟩 Mạch trắng (Kho)
+  | 'pcb_printed'   // ⬜ Đã in kem thiếc (Printer)
+  | 'pcb_mounted'   // 🟨 Đã gắn chip (Mounter)
+  | 'pcb_reflowed'  // 🟧 Đã qua lò hàn (Reflow)
+  | 'smt_ok'        // ✅ Hàng đạt SMT (AOI) -> 35¥
+  | 'assy_done'     // 📱 Đã lắp vỏ (ASSY)
+  | 'te_pass'       // 💎 Đạt Test TE (TE Fixture) -> 65¥
+  | 'fqc_pass'      // 👑 Thành phẩm FQC (FQC Bench) -> 95¥
+  | 'feeder_reel'   // 🎞️ Cuộn Feeder
+  | 'solder_paste'  // 🧪 Kem thiếc
+  | 'smt_tool'      // 🔧 Đồ sửa SMT
+  | 'te_probe';     // 📟 Kim đo TE
+
+export interface CarriedStack {
+  id: CarryItemKind;
+  icon: string;
+  hanzi: string;
+  nameVi: string;
+  count: number;
+  maxStack: number;
+}
+
+export type StationId = 'printer' | 'mounter' | 'reflow' | 'aoi' | 'assy' | 'te' | 'fqc';
+
+export interface StageStation {
+  id: StationId;
+  sprite: FactorySpriteKey;
+  zone: 1 | 2;
+  x: number;
+  y: number;
+  drawW: number;
+  drawH: number;
+  labelVi: string;
+  hanzi: string;
+  unlocked: boolean;
+  unlockCost: number;
+  accepts: CarryItemKind;
+  produces: { id: CarryItemKind; icon: string; hanzi: string; nameVi: string };
+  inputQueue: number;
+  processing: boolean;
+  processProgress: number;
+  processDuration: number;
+  outputCount: number;
+  alarm: AlarmTypeId | null;
+}
+
+export interface AIWorker {
+  id: string;
+  nameVi: string;
+  nameZh: string;
+  spriteKey: 'worker_material' | 'worker_smt' | 'worker_qc' | 'worker_te';
+  role: 'material' | 'smt' | 'qc' | 'te';
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: number;
+  walkPhase: number;
+  carried: CarriedStack | null;
+  taskPhase: 'idle' | 'pickup' | 'deliver' | 'repair_pickup' | 'repair_fix';
+  fromStation: StationId | null;
+  toStation: StationId | 'ship' | null;
+}
+
+export interface CashBundle {
+  id: string;
+  x: number;
+  y: number;
+  amount: number;
+  age: number;
+}
+
+export interface FloatText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  age: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  shape: 'circle' | 'rect';
+}
+
+export interface FactoryWorldRef {
+  mode: 'career' | 'founder';
+  player: {
+    x: number;
+    y: number;
+    targetX: number | null;
+    targetY: number | null;
+    facing: number;
+    walkPhase: number;
+    carried: CarriedStack | null;
+    standZoneId: string | null;
+    standProgress: number;
+    zoneTriggered: boolean;
+    interactCooldown: number;
+    emote: { text: string; timer: number } | null;
+  };
+  stations: StageStation[];
+  autoBeltSMT: boolean;  // Connects Printer -> Mounter -> Reflow -> AOI using conveyor_seg.png!
+  autoBeltFATP: boolean; // Connects ASSY -> TE -> FQC -> Packing using conveyor_seg.png!
+  workers: AIWorker[];
+  cashBundles: CashBundle[];
+  floatTexts: FloatText[];
+  particles: Particle[];
+  screenShake: number;
+  bossQuote: { zh: string; timer: number };
+  beltOffset: number;
+  speedMult: number;
+  money: number;
+  hidePinyin: boolean;
+  hideIcons: boolean;
+  kanban: {
+    rankCode: string;
+    rankZh: string;
+    producedOk: number;
+    targetQty: number;
+    yieldPct: number;
+  };
+}
+
+export interface FactoryZone {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  label: string;
+  hanzi: string;
+  icon: string;
+  kind:
+    | 'pickup'
+    | 'trash'
+    | 'ship'
+    | 'office'
+    | 'upgrades'
+    | 'build_station'
+    | 'build_belt_smt'
+    | 'build_belt_fatp';
+  itemId?: CarryItemKind;
+  stationId?: StationId;
+  cost?: number;
+}
+
+export const FAC_W = 1320;
+export const FAC_H = 760;
+const TILE = 48;
+
+export const FACTORY_SPRITE_KEYS = [
+  'player',
+  'worker_material',
+  'worker_smt',
+  'worker_qc',
+  'worker_te',
+  'director',
+  'client_vip',
+  'm_loader',
+  'm_printer',
+  'm_mounter',
+  'm_reflow',
+  'm_aoi',
+  'conveyor_seg',
+  'm_assy',
+  'm_te_fixture',
+  'm_fqc_bench',
+  'm_packing',
+  'p_shelf_smd',
+  'p_iqc_desk',
+  'p_office_desk',
+] as const;
+
+export type FactorySpriteKey = (typeof FACTORY_SPRITE_KEYS)[number];
+const spriteCache: Partial<Record<FactorySpriteKey, HTMLImageElement>> = {};
+
+function preloadAllFactorySprites() {
+  if (typeof window === 'undefined') return;
+  for (const key of FACTORY_SPRITE_KEYS) {
+    if (!spriteCache[key]) {
+      const img = new Image();
+      img.src = `/sprites/factory/${key}.png`;
+      spriteCache[key] = img;
+    }
+  }
+}
+
+export const INITIAL_STATIONS: StageStation[] = [
+  // === ZONE 1: SMT LINE (Row 1, y=355) ===
+  {
+    id: 'printer',
+    sprite: 'm_printer',
+    zone: 1,
+    x: 330,
+    y: 355,
+    drawW: 112,
+    drawH: 128,
+    labelVi: 'In Thiếc',
+    hanzi: '锡膏印刷机',
+    unlocked: true,
+    unlockCost: 45,
+    accepts: 'pcb_blank',
+    produces: { id: 'pcb_printed', icon: '⬜', hanzi: '已印锡膏', nameVi: 'Mạch in thiếc' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.5,
+    outputCount: 0,
+    alarm: null,
+  },
+  {
+    id: 'mounter',
+    sprite: 'm_mounter',
+    zone: 1,
+    x: 560,
+    y: 355,
+    drawW: 118,
+    drawH: 134,
+    labelVi: 'Gắn Chip SMT',
+    hanzi: '高速贴片机',
+    unlocked: true,
+    unlockCost: 65,
+    accepts: 'pcb_printed',
+    produces: { id: 'pcb_mounted', icon: '🟨', hanzi: '已贴片', nameVi: 'Mạch gắn chip' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.8,
+    outputCount: 0,
+    alarm: null,
+  },
+  {
+    id: 'reflow',
+    sprite: 'm_reflow',
+    zone: 1,
+    x: 810,
+    y: 365,
+    drawW: 176,
+    drawH: 78,
+    labelVi: 'Lò Hàn 8 Vùng',
+    hanzi: '回流焊',
+    unlocked: true,
+    unlockCost: 75,
+    accepts: 'pcb_mounted',
+    produces: { id: 'pcb_reflowed', icon: '🟧', hanzi: '已过炉', nameVi: 'Mạch đã hàn' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.8,
+    outputCount: 0,
+    alarm: null,
+  },
+  {
+    id: 'aoi',
+    sprite: 'm_aoi',
+    zone: 1,
+    x: 1055,
+    y: 355,
+    drawW: 114,
+    drawH: 124,
+    labelVi: 'Soi AOI',
+    hanzi: 'AOI检测',
+    unlocked: true,
+    unlockCost: 90,
+    accepts: 'pcb_reflowed',
+    produces: { id: 'smt_ok', icon: '✅', hanzi: 'SMT良品', nameVi: 'Mạch OK (SMT)' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.5,
+    outputCount: 0,
+    alarm: null,
+  },
+
+  // === ZONE 2: ASSY + TE TEST + FQC (Row 2, y=580 — Unlockable on floor!) ===
+  {
+    id: 'assy',
+    sprite: 'm_assy',
+    zone: 2,
+    x: 330,
+    y: 585,
+    drawW: 102,
+    drawH: 138,
+    labelVi: 'Lắp Ráp Vỏ',
+    hanzi: '组装工位',
+    unlocked: false,
+    unlockCost: 85,
+    accepts: 'smt_ok',
+    produces: { id: 'assy_done', icon: '📱', hanzi: '整机组装', nameVi: 'Máy đã lắp vỏ' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.8,
+    outputCount: 0,
+    alarm: null,
+  },
+  {
+    id: 'te',
+    sprite: 'm_te_fixture',
+    zone: 2,
+    x: 590,
+    y: 585,
+    drawW: 128,
+    drawH: 128,
+    labelVi: 'Test TE',
+    hanzi: 'TE测试治具',
+    unlocked: false,
+    unlockCost: 130,
+    accepts: 'assy_done',
+    produces: { id: 'te_pass', icon: '💎', hanzi: 'TE测试良品', nameVi: 'Đạt Test TE' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.8,
+    outputCount: 0,
+    alarm: null,
+  },
+  {
+    id: 'fqc',
+    sprite: 'm_fqc_bench',
+    zone: 2,
+    x: 845,
+    y: 585,
+    drawW: 118,
+    drawH: 132,
+    labelVi: 'Soi FQC',
+    hanzi: 'FQC品检台',
+    unlocked: false,
+    unlockCost: 170,
+    accepts: 'te_pass',
+    produces: { id: 'fqc_pass', icon: '👑', hanzi: '包装成品', nameVi: 'Thành phẩm VIP' },
+    inputQueue: 0,
+    processing: false,
+    processProgress: 0,
+    processDuration: 1.5,
+    outputCount: 0,
+    alarm: null,
+  },
+];
+
+export function spawnParticles(
+  W: FactoryWorldRef,
+  x: number,
+  y: number,
+  count: number,
+  colors: string[],
+  speed = 95,
+  shape: 'circle' | 'rect' = 'circle'
+) {
+  for (let i = 0; i < count; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = (0.35 + Math.random() * 0.85) * speed;
+    W.particles.push({
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 24,
+      size: 3 + Math.random() * 4,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      life: 0,
+      maxLife: 0.45 + Math.random() * 0.4,
+      shape,
+    });
+  }
+}
+
+export function getActiveZones(W: FactoryWorldRef): FactoryZone[] {
+  const zones: FactoryZone[] = [
+    // Warehouse & IQC Pickup Pads (Top-Left)
+    { id: 'sup_pcb', x: 130, y: 210, radius: 36, label: 'Mạch PCB', hanzi: 'PCB空板', icon: '🟩', kind: 'pickup', itemId: 'pcb_blank' },
+    { id: 'sup_solder', x: 220, y: 210, radius: 32, label: 'Kem thiếc', hanzi: '锡膏', icon: '🧪', kind: 'pickup', itemId: 'solder_paste' },
+    { id: 'sup_feeder', x: 306, y: 210, radius: 32, label: 'Feeder', hanzi: '飞达料盘', icon: '🎞️', kind: 'pickup', itemId: 'feeder_reel' },
+    { id: 'sup_tool', x: 392, y: 210, radius: 32, label: 'Đồ SMT', hanzi: '维修工具', icon: '🔧', kind: 'pickup', itemId: 'smt_tool' },
+    { id: 'sup_probe', x: 478, y: 210, radius: 32, label: 'Kim TE', hanzi: '校准探针', icon: '📟', kind: 'pickup', itemId: 'te_probe' },
+    { id: 'sup_trash', x: 560, y: 210, radius: 28, label: 'Cất đồ', hanzi: '放回', icon: '🗑️', kind: 'trash' },
+    // Office & Contracts (Top-Right)
+    { id: 'zone_office', x: 870, y: 204, radius: 40, label: 'Hợp Đồng', hanzi: '签合同', icon: '📄', kind: 'office' },
+    { id: 'zone_upgrades', x: 974, y: 204, radius: 40, label: 'Nâng Cấp', hanzi: '升级/招聘', icon: '⚙️', kind: 'upgrades' },
+    // Packing & Shipping Pallet (Bottom-Right!)
+    { id: 'zone_ship', x: 1145, y: 585, radius: 54, label: 'Xuất Hàng', hanzi: '包装出货', icon: '📦', kind: 'ship' },
+  ];
+
+  // Build Pads for locked stations (In Founder Mode, you buy every single machine 1-by-1!)
+  if (W.mode === 'founder') {
+    for (const st of W.stations) {
+      if (!st.unlocked) {
+        zones.push({
+          id: `build_${st.id}`,
+          x: st.x,
+          y: st.y,
+          radius: 52,
+          label: `Mua ${st.labelVi}`,
+          hanzi: st.hanzi,
+          icon: st.produces.icon,
+          kind: 'build_station',
+          stationId: st.id,
+          cost: st.unlockCost,
+        });
+      }
+    }
+
+    // Auto-Conveyor Build Pads (only after the SMT stations are bought!)
+    const aoiUnlocked = W.stations.find((s) => s.id === 'aoi')?.unlocked;
+    if (aoiUnlocked && !W.autoBeltSMT) {
+      zones.push({
+        id: 'build_belt_smt',
+        x: 685,
+        y: 462,
+        radius: 44,
+        label: 'Băng chuyền SMT',
+        hanzi: 'SMT传送带',
+        icon: '⚙️',
+        kind: 'build_belt_smt',
+        cost: 150,
+      });
+    }
+    const fqcUnlocked = W.stations.find((s) => s.id === 'fqc')?.unlocked;
+    if (fqcUnlocked && !W.autoBeltFATP) {
+      zones.push({
+        id: 'build_belt_fatp',
+        x: 715,
+        y: 692,
+        radius: 44,
+        label: 'Băng chuyền Xưởng 2',
+        hanzi: '组装传送带',
+        icon: '⚡',
+        kind: 'build_belt_fatp',
+        cost: 220,
+      });
+    }
+  }
+
+  return zones;
+}
+
+function drawRoundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawChibiSprite(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  spriteKey: FactorySpriteKey,
+  walkPhase: number,
+  isWalking: boolean,
+  now: number,
+  facing: number,
+  carried: CarriedStack | null,
+  label: string,
+  badgeBg: string,
+  emote?: { text: string; timer: number } | null
+) {
+  const bob = isWalking ? Math.abs(Math.sin(walkPhase)) * 5.2 : 0;
+  const tilt = isWalking ? Math.sin(walkPhase) * 0.06 : 0;
+  const breathY = isWalking ? 1 - Math.abs(Math.sin(walkPhase)) * 0.03 : 1 + Math.sin(now * 0.004) * 0.018;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 17, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const img = spriteCache[spriteKey];
+  if (img && img.complete && img.naturalWidth > 0) {
+    ctx.save();
+    ctx.translate(0, -bob);
+    ctx.rotate(tilt);
+    ctx.scale(facing < 0 ? -1 : 1, breathY);
+    const drawH = 82;
+    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
+    ctx.drawImage(img, -drawW / 2, -drawH + 8, drawW, drawH);
+    ctx.restore();
+  }
+
+  // Multi-stack carried items
+  if (carried && carried.count > 0) {
+    for (let i = 0; i < carried.count; i++) {
+      ctx.save();
+      ctx.translate(facing * 25, -26 - i * 11 - bob);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2.2;
+      drawRoundRect(ctx, -14, -10, 28, 20, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(carried.icon, 0, 1);
+      ctx.restore();
+    }
+    if (carried.count > 1) {
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.arc(facing * 38, -26 - carried.count * 10 - bob, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`x${carried.count}`, facing * 38, -25.5 - carried.count * 10 - bob);
+    }
+  }
+
+  if (emote && emote.timer > 0) {
+    ctx.save();
+    ctx.translate(0, -92 - bob);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(emote.text, 0, 1);
+    ctx.restore();
+  }
+
+  ctx.font = 'bold 10px "Be Vietnam Pro", sans-serif';
+  ctx.textAlign = 'center';
+  const w = ctx.measureText(label).width + 12;
+  ctx.fillStyle = badgeBg;
+  drawRoundRect(ctx, -w / 2, 10, w, 16, 7);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, 0, 21);
+
+  ctx.restore();
+}
+
+function getNextGuidancePoint(W: FactoryWorldRef): { x: number; y: number; color: string } | null {
+  const c = W.player.carried;
+  const byId = Object.fromEntries(W.stations.map((s) => [s.id, s])) as Record<StationId, StageStation>;
+
+  // 1. Alarming station
+  const alarmed = W.stations.find((s) => s.unlocked && s.alarm);
+  if (alarmed && alarmed.alarm) {
+    const def = ALARMS[alarmed.alarm];
+    if (def.requiredSupply && c?.id !== def.requiredSupply) {
+      const z = getActiveZones(W).find((zn) => zn.itemId === def.requiredSupply);
+      if (z) return { x: z.x, y: z.y - 36, color: '#ef4444' };
+    }
+    return { x: alarmed.x, y: alarmed.y - 84, color: '#ef4444' };
+  }
+
+  // 2. Delivering carried board to matching unlocked station or Shipping
+  if (c) {
+    const targetSt = W.stations.find((s) => s.unlocked && s.accepts === c.id);
+    if (targetSt) return { x: targetSt.x, y: targetSt.y - 76, color: '#0284c7' };
+    // In Founder Mode, if the next downstream machine isn't bought yet, ship the board to earn capital!
+    if (
+      c.id === 'pcb_printed' ||
+      c.id === 'pcb_mounted' ||
+      c.id === 'pcb_reflowed' ||
+      c.id === 'smt_ok' ||
+      c.id === 'assy_done' ||
+      c.id === 'te_pass' ||
+      c.id === 'fqc_pass'
+    ) {
+      return { x: 1145, y: 505, color: '#10b981' };
+    }
+  }
+
+  // 3. Ready output waiting on any station (prioritize furthest downstream!)
+  for (const id of ['fqc', 'te', 'assy', 'aoi', 'reflow', 'mounter', 'printer'] as StationId[]) {
+    if (byId[id].unlocked && byId[id].outputCount > 0) {
+      return { x: byId[id].x, y: byId[id].y - 86, color: '#f59e0b' };
+    }
+  }
+
+  // 4. Cash on floor
+  if (W.cashBundles.length > 0) {
+    return { x: W.cashBundles[0].x, y: W.cashBundles[0].y - 24, color: '#16a34a' };
+  }
+
+  // 5. Pick up PCB blank (or buy Printer first in Founder Mode!)
+  if (!byId.printer.unlocked) {
+    return { x: byId.printer.x, y: byId.printer.y - 42, color: '#16a34a' };
+  }
+  if (!byId.printer.processing && byId.printer.inputQueue === 0) {
+    return { x: 130, y: 168, color: '#0284c7' };
+  }
+  return null;
+}
+
+interface FactoryCanvasProps {
+  worldRef: React.MutableRefObject<FactoryWorldRef>;
+  paused: boolean;
+  onZoneTrigger: (zone: FactoryZone) => void;
+  onStationInteract: (station: StageStation) => void;
+  onStationFinished: (station: StageStation) => void;
+  onAutoShipBoard: (kind: 'smt_ok' | 'te_pass' | 'fqc_pass') => void;
+  onCollectCash: (amount: number) => void;
+}
+
+export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
+  worldRef,
+  paused,
+  onZoneTrigger,
+  onStationInteract,
+  onStationFinished,
+  onAutoShipBoard,
+  onCollectCash,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const keysRef = useRef<Record<string, boolean>>({});
+  const joystickRef = useRef({ active: false, ox: 0, oy: 0, cx: 0, cy: 0 });
+  const transformRef = useRef({ scale: 1, offsetX: 0, offsetY: 0 });
+  const dustTimerRef = useRef(0);
+
+  useEffect(() => {
+    preloadAllFactorySprites();
+  }, []);
+
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      keysRef.current[e.code] = true;
+    };
+    const onUp = (e: KeyboardEvent) => {
+      keysRef.current[e.code] = false;
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let animId = 0;
+    let lastTime = performance.now();
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const W = worldRef.current;
+      const viewW = canvas.getBoundingClientRect().width;
+      const viewH = canvas.getBoundingClientRect().height;
+
+      // Responsive Auto-Fit Scaling for the full 4-zone factory
+      const fitScale = Math.min(1.0, Math.min((viewW - 14) / FAC_W, (viewH - 88) / FAC_H));
+      const scale = Math.max(0.55, fitScale);
+      const offsetX = (viewW - FAC_W * scale) / 2;
+      const offsetY = Math.max(46, (viewH - FAC_H * scale) / 2);
+      transformRef.current = { scale, offsetX, offsetY };
+
+      let isPlayerWalking = false;
+
+      // ========== 1. SIMULATION UPDATE ==========
+      if (!paused) {
+        const p = W.player;
+        if (p.interactCooldown > 0) p.interactCooldown = Math.max(0, p.interactCooldown - dt);
+        if (W.screenShake > 0) W.screenShake = Math.max(0, W.screenShake - dt * 18);
+        if (p.emote && p.emote.timer > 0) {
+          p.emote.timer -= dt;
+          if (p.emote.timer <= 0) p.emote = null;
+        }
+        if (W.bossQuote.timer > 0) W.bossQuote.timer -= dt;
+
+        const speed = 285;
+        let vx = 0;
+        let vy = 0;
+        if (keysRef.current['KeyW'] || keysRef.current['ArrowUp']) vy -= 1;
+        if (keysRef.current['KeyS'] || keysRef.current['ArrowDown']) vy += 1;
+        if (keysRef.current['KeyA'] || keysRef.current['ArrowLeft']) vx -= 1;
+        if (keysRef.current['KeyD'] || keysRef.current['ArrowRight']) vx += 1;
+
+        if (joystickRef.current.active) {
+          const dx = joystickRef.current.cx - joystickRef.current.ox;
+          const dy = joystickRef.current.cy - joystickRef.current.oy;
+          const d = Math.hypot(dx, dy);
+          if (d > 10) {
+            vx = dx / d;
+            vy = dy / d;
+            p.targetX = null;
+            p.targetY = null;
+          }
+        } else if (vx !== 0 || vy !== 0) {
+          const l = Math.hypot(vx, vy);
+          vx /= l;
+          vy /= l;
+          p.targetX = null;
+          p.targetY = null;
+        } else if (p.targetX !== null && p.targetY !== null) {
+          const dx = p.targetX - p.x;
+          const dy = p.targetY - p.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 7) {
+            vx = dx / d;
+            vy = dy / d;
+          } else {
+            p.targetX = null;
+            p.targetY = null;
+          }
+        }
+
+        if (vx !== 0 || vy !== 0) {
+          isPlayerWalking = true;
+          p.x = Math.max(72, Math.min(FAC_W - 72, p.x + vx * speed * dt));
+          p.y = Math.max(150, Math.min(FAC_H - 44, p.y + vy * speed * dt));
+          if (Math.abs(vx) > 0.1) p.facing = vx > 0 ? 1 : -1;
+          p.walkPhase += dt * 14;
+
+          dustTimerRef.current += dt;
+          if (dustTimerRef.current >= 0.16) {
+            dustTimerRef.current = 0;
+            W.particles.push({
+              x: p.x + (Math.random() * 8 - 4),
+              y: p.y + 4,
+              vx: -vx * 22,
+              vy: -12,
+              size: 3 + Math.random() * 2,
+              color: 'rgba(148, 163, 184, 0.5)',
+              life: 0,
+              maxLife: 0.35,
+              shape: 'circle',
+            });
+          }
+        }
+
+        W.beltOffset = (W.beltOffset + 44 * dt) % 24;
+
+        // Tick All 7 Production Stations
+        const byId = Object.fromEntries(W.stations.map((s) => [s.id, s])) as Record<StationId, StageStation>;
+        for (const st of W.stations) {
+          if (!st.unlocked || st.alarm) continue;
+          if (!st.processing && st.inputQueue > 0) {
+            st.inputQueue -= 1;
+            st.processing = true;
+            st.processProgress = 0;
+          }
+          if (st.processing) {
+            st.processProgress += (dt * W.speedMult) / st.processDuration;
+            if (st.processProgress >= 1) {
+              st.processing = false;
+              st.processProgress = 0;
+              st.outputCount += 1;
+              spawnParticles(W, st.x, st.y - 24, 9, ['#38bdf8', '#fbbf24', '#34d399'], 80, 'circle');
+              onStationFinished(st);
+            }
+          }
+        }
+
+        // Auto-Conveyor SMT (Printer -> Mounter -> Reflow -> AOI)
+        if (W.autoBeltSMT) {
+          const pairs: [StationId, StationId][] = [
+            ['printer', 'mounter'],
+            ['mounter', 'reflow'],
+            ['reflow', 'aoi'],
+          ];
+          for (const [fromId, toId] of pairs) {
+            const from = byId[fromId];
+            const to = byId[toId];
+            if (from.outputCount > 0 && !to.alarm && to.inputQueue < 4) {
+              from.outputCount -= 1;
+              to.inputQueue += 1;
+            }
+          }
+        }
+
+        // Auto-Conveyor FATP (AOI -> ASSY -> TE -> FQC -> Shipping)
+        if (W.autoBeltFATP && byId.fqc.unlocked) {
+          const pairs: [StationId, StationId][] = [
+            ['aoi', 'assy'],
+            ['assy', 'te'],
+            ['te', 'fqc'],
+          ];
+          for (const [fromId, toId] of pairs) {
+            const from = byId[fromId];
+            const to = byId[toId];
+            if (from.unlocked && to.unlocked && from.outputCount > 0 && !to.alarm && to.inputQueue < 4) {
+              from.outputCount -= 1;
+              to.inputQueue += 1;
+            }
+          }
+          if (byId.fqc.outputCount > 0) {
+            byId.fqc.outputCount -= 1;
+            onAutoShipBoard('fqc_pass');
+          }
+        }
+
+        // Interactive Floor Zones (strictly no modal re-open loop!)
+        const zones = getActiveZones(W);
+        let activeZone: FactoryZone | null = null;
+        for (const z of zones) {
+          if (Math.hypot(p.x - z.x, p.y - z.y) <= z.radius) {
+            activeZone = z;
+            break;
+          }
+        }
+        if (activeZone) {
+          const isModalPad = activeZone.kind === 'office' || activeZone.kind === 'upgrades';
+          if (p.standZoneId !== activeZone.id) {
+            p.standZoneId = activeZone.id;
+            p.standProgress = 0;
+            p.zoneTriggered = false;
+          } else if (!p.zoneTriggered) {
+            const chargeRate = activeZone.kind.startsWith('build_') ? 1.3 : activeZone.kind === 'pickup' ? 3.5 : 2.8;
+            p.standProgress = Math.min(1, p.standProgress + dt * chargeRate);
+            if (p.standProgress >= 1) {
+              p.standProgress = 0;
+              const canKeepStacking =
+                activeZone.kind === 'pickup' &&
+                activeZone.itemId === 'pcb_blank' &&
+                (!p.carried || (p.carried.id === 'pcb_blank' && p.carried.count < p.carried.maxStack - 1));
+              p.zoneTriggered = isModalPad || !canKeepStacking;
+              onZoneTrigger(activeZone);
+            }
+          }
+        } else {
+          p.standZoneId = null;
+          p.standProgress = 0;
+          p.zoneTriggered = false;
+        }
+
+        // Station Proximity Interaction
+        if (p.interactCooldown <= 0) {
+          for (const st of W.stations) {
+            if (st.unlocked && Math.hypot(p.x - st.x, p.y - (st.y + 52)) <= 68) {
+              onStationInteract(st);
+              break;
+            }
+          }
+        }
+
+        // 4 Distinct AI Workers Automation Loop!
+        for (const w of W.workers) {
+          const dx = w.targetX - w.x;
+          const dy = w.targetY - w.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 7) {
+            w.x += (dx / dist) * 185 * dt;
+            w.y += (dy / dist) * 185 * dt;
+            if (Math.abs(dx) > 1) w.facing = dx > 0 ? 1 : -1;
+            w.walkPhase += dt * 12;
+          } else if (w.role === 'material') {
+            // Tiểu Mỹ: Warehouse PCB -> Printer!
+            if (w.taskPhase === 'idle' && !byId.printer.alarm && byId.printer.inputQueue < 2) {
+              w.taskPhase = 'pickup';
+              w.targetX = 130;
+              w.targetY = 230;
+            } else if (w.taskPhase === 'pickup') {
+              w.carried = { id: 'pcb_blank', icon: '🟩', hanzi: 'PCB空板', nameVi: 'Mạch trắng', count: 1, maxStack: 1 };
+              w.taskPhase = 'deliver';
+              w.targetX = byId.printer.x;
+              w.targetY = byId.printer.y + 66;
+            } else if (w.taskPhase === 'deliver') {
+              byId.printer.inputQueue += 1;
+              w.carried = null;
+              w.taskPhase = 'idle';
+            }
+          } else if (w.role === 'smt') {
+            // A Cường: Auto-repairs SMT alarms OR moves boards along Printer -> Mounter -> Reflow -> AOI!
+            if (w.taskPhase === 'idle') {
+              const smtAlarm = (['printer', 'mounter', 'reflow'] as StationId[]).find((id) => byId[id].alarm);
+              if (smtAlarm) {
+                w.fromStation = smtAlarm;
+                w.taskPhase = 'repair_pickup';
+                w.targetX = 392;
+                w.targetY = 230;
+              } else {
+                const hops: [StationId, StationId][] = [
+                  ['reflow', 'aoi'],
+                  ['mounter', 'reflow'],
+                  ['printer', 'mounter'],
+                ];
+                for (const [f, t] of hops) {
+                  if (byId[f].outputCount > 0 && !byId[t].alarm && byId[t].inputQueue < 3) {
+                    w.fromStation = f;
+                    w.toStation = t;
+                    w.taskPhase = 'pickup';
+                    w.targetX = byId[f].x;
+                    w.targetY = byId[f].y + 66;
+                    break;
+                  }
+                }
+              }
+            } else if (w.taskPhase === 'repair_pickup') {
+              w.carried = { id: 'smt_tool', icon: '🔧', hanzi: '维修', nameVi: 'Sửa SMT', count: 1, maxStack: 1 };
+              w.taskPhase = 'repair_fix';
+              const target = byId[w.fromStation || 'mounter'];
+              w.targetX = target.x;
+              w.targetY = target.y + 66;
+            } else if (w.taskPhase === 'repair_fix') {
+              const target = byId[w.fromStation || 'mounter'];
+              target.alarm = null;
+              spawnParticles(W, target.x, target.y - 20, 14, ['#22c55e', '#fbbf24'], 95, 'rect');
+              w.carried = null;
+              w.taskPhase = 'idle';
+            } else if (w.taskPhase === 'pickup' && w.fromStation && w.toStation && w.toStation !== 'ship') {
+              const f = byId[w.fromStation];
+              if (f.outputCount > 0) {
+                f.outputCount -= 1;
+                w.carried = { ...f.produces, count: 1, maxStack: 1 };
+                w.taskPhase = 'deliver';
+                w.targetX = byId[w.toStation].x;
+                w.targetY = byId[w.toStation].y + 66;
+              } else {
+                w.taskPhase = 'idle';
+              }
+            } else if (w.taskPhase === 'deliver' && w.toStation && w.toStation !== 'ship') {
+              byId[w.toStation].inputQueue += 1;
+              w.carried = null;
+              w.taskPhase = 'idle';
+            }
+          } else if (w.role === 'qc') {
+            // Chị Lệ: Moves AOI output -> ASSY (if unlocked) OR Shipping Pallet!
+            if (w.taskPhase === 'idle' && byId.aoi.outputCount > 0) {
+              w.taskPhase = 'pickup';
+              w.targetX = byId.aoi.x;
+              w.targetY = byId.aoi.y + 66;
+            } else if (w.taskPhase === 'pickup') {
+              if (byId.aoi.outputCount > 0) {
+                byId.aoi.outputCount -= 1;
+                w.carried = { ...byId.aoi.produces, count: 1, maxStack: 1 };
+                w.taskPhase = 'deliver';
+                if (byId.assy.unlocked && byId.assy.inputQueue < 3) {
+                  w.toStation = 'assy';
+                  w.targetX = byId.assy.x;
+                  w.targetY = byId.assy.y + 66;
+                } else {
+                  w.toStation = 'ship';
+                  w.targetX = 1125;
+                  w.targetY = 605;
+                }
+              } else {
+                w.taskPhase = 'idle';
+              }
+            } else if (w.taskPhase === 'deliver') {
+              if (w.toStation === 'assy') byId.assy.inputQueue += 1;
+              else onAutoShipBoard('smt_ok');
+              w.carried = null;
+              w.taskPhase = 'idle';
+            }
+          } else if (w.role === 'te') {
+            // A Minh: Automates Zone 2 (ASSY -> TE -> FQC -> Shipping Pallet!)
+            if (w.taskPhase === 'idle') {
+              if (byId.fqc.unlocked && byId.fqc.outputCount > 0) {
+                w.fromStation = 'fqc';
+                w.toStation = 'ship';
+                w.taskPhase = 'pickup';
+                w.targetX = byId.fqc.x;
+                w.targetY = byId.fqc.y + 66;
+              } else if (byId.te.unlocked && byId.te.outputCount > 0) {
+                w.fromStation = 'te';
+                w.toStation = byId.fqc.unlocked ? 'fqc' : 'ship';
+                w.taskPhase = 'pickup';
+                w.targetX = byId.te.x;
+                w.targetY = byId.te.y + 66;
+              } else if (byId.assy.unlocked && byId.assy.outputCount > 0 && byId.te.unlocked) {
+                w.fromStation = 'assy';
+                w.toStation = 'te';
+                w.taskPhase = 'pickup';
+                w.targetX = byId.assy.x;
+                w.targetY = byId.assy.y + 66;
+              }
+            } else if (w.taskPhase === 'pickup' && w.fromStation) {
+              const f = byId[w.fromStation];
+              if (f.outputCount > 0) {
+                f.outputCount -= 1;
+                w.carried = { ...f.produces, count: 1, maxStack: 1 };
+                w.taskPhase = 'deliver';
+                if (w.toStation === 'ship') {
+                  w.targetX = 1125;
+                  w.targetY = 605;
+                } else if (w.toStation) {
+                  w.targetX = byId[w.toStation].x;
+                  w.targetY = byId[w.toStation].y + 66;
+                }
+              } else {
+                w.taskPhase = 'idle';
+              }
+            } else if (w.taskPhase === 'deliver') {
+              if (w.toStation === 'ship') {
+                onAutoShipBoard(w.carried?.id === 'fqc_pass' ? 'fqc_pass' : 'te_pass');
+              } else if (w.toStation) {
+                byId[w.toStation].inputQueue += 1;
+              }
+              w.carried = null;
+              w.taskPhase = 'idle';
+            }
+          }
+        }
+
+        // Cash Magnet Collection
+        for (let i = W.cashBundles.length - 1; i >= 0; i--) {
+          const cb = W.cashBundles[i];
+          cb.age += dt;
+          const d = Math.hypot(p.x - cb.x, p.y - cb.y);
+          if (d < 84) {
+            cb.x += (p.x - cb.x) * Math.min(1, dt * 15);
+            cb.y += (p.y - cb.y) * Math.min(1, dt * 15);
+            if (d < 26) {
+              onCollectCash(cb.amount);
+              spawnParticles(W, cb.x, cb.y, 8, ['#22c55e', '#facc15'], 90, 'circle');
+              W.floatTexts.push({
+                id: `ft_${Date.now()}_${Math.random()}`,
+                x: cb.x,
+                y: cb.y - 20,
+                text: `+${cb.amount}¥`,
+                color: '#15803d',
+                age: 0,
+              });
+              W.cashBundles.splice(i, 1);
+            }
+          }
+        }
+
+        for (let i = W.particles.length - 1; i >= 0; i--) {
+          const pt = W.particles[i];
+          pt.life += dt;
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vy += 120 * dt;
+          if (pt.life >= pt.maxLife) W.particles.splice(i, 1);
+        }
+
+        for (let i = W.floatTexts.length - 1; i >= 0; i--) {
+          W.floatTexts[i].age += dt;
+          W.floatTexts[i].y -= dt * 38;
+          if (W.floatTexts[i].age > 1.3) W.floatTexts.splice(i, 1);
+        }
+      }
+
+      // ========== 2. RENDER FULL 4-ZONE CLEANROOM FACTORY (100% CUSTOM SPRITES) ==========
+      ctx.clearRect(0, 0, viewW, viewH);
+      const outerGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+      outerGrad.addColorStop(0, '#c7d8e2');
+      outerGrad.addColorStop(1, '#dce7ec');
+      ctx.fillStyle = outerGrad;
+      ctx.fillRect(0, 0, viewW, viewH);
+
+      ctx.save();
+      const shakeX = W.screenShake > 0 ? (Math.random() - 0.5) * W.screenShake : 0;
+      const shakeY = W.screenShake > 0 ? (Math.random() - 0.5) * W.screenShake : 0;
+      ctx.translate(offsetX + shakeX, offsetY + shakeY);
+      ctx.scale(scale, scale);
+
+      // Room Shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+      drawRoundRect(ctx, TILE - 18, 8, FAC_W - TILE * 2 + 36, FAC_H - 6, 18);
+      ctx.fill();
+
+      // ========== DISTINCT FLOORING FOR EACH OF THE 4 ROOMS ==========
+      // Room 1 (Top-Left: x 48..740, y 96..256): Warehouse Concrete Tiles
+      for (let ty = 2; ty * TILE < 258; ty++) {
+        for (let tx = 1; tx * TILE < 744; tx++) {
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#ebeae6' : '#e2e0da';
+          const tw = Math.min(TILE, 744 - tx * TILE);
+          const th = Math.min(TILE, 258 - ty * TILE);
+          ctx.fillRect(tx * TILE, ty * TILE, tw, th);
+        }
+      }
+
+      // Room 2 (Top-Right: x 744..1272, y 96..256): Warm Oak-Wood Office Floor!
+      ctx.fillStyle = '#f3e5cf';
+      ctx.fillRect(744, 96, FAC_W - TILE - 744, 162);
+      ctx.strokeStyle = 'rgba(180, 130, 80, 0.22)';
+      ctx.lineWidth = 1.2;
+      for (let py = 112; py < 258; py += 18) {
+        ctx.beginPath();
+        ctx.moveTo(744, py);
+        ctx.lineTo(FAC_W - TILE, py);
+        ctx.stroke();
+      }
+
+      // Room 3 (Middle: x 48..1272, y 258..486): SMT Cleanroom Mint-ESD Tiles
+      for (let ty = 5; ty * TILE < 486; ty++) {
+        const y0 = Math.max(258, ty * TILE);
+        const th = Math.min(TILE - (y0 - ty * TILE), 486 - y0);
+        if (th <= 0) continue;
+        for (let tx = 1; tx * TILE < FAC_W - TILE; tx++) {
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f4faf7' : '#e7f3ee';
+          const tw = Math.min(TILE, FAC_W - TILE - tx * TILE);
+          ctx.fillRect(tx * TILE, y0, tw, th);
+        }
+      }
+
+      // Room 4 (Bottom: x 48..1272, y 486..746): ASSY, TE Test & Packing Cool-Blue ESD Tiles
+      for (let ty = 10; ty * TILE < FAC_H - 14; ty++) {
+        const y0 = Math.max(486, ty * TILE);
+        const th = Math.min(TILE - (y0 - ty * TILE), FAC_H - 14 - y0);
+        if (th <= 0) continue;
+        for (let tx = 1; tx * TILE < FAC_W - TILE; tx++) {
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f1f5fb' : '#e4ecf7';
+          const tw = Math.min(TILE, FAC_W - TILE - tx * TILE);
+          ctx.fillRect(tx * TILE, y0, tw, th);
+        }
+      }
+
+      // Top Cleanroom Wall
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, TILE * 2);
+      wallGrad.addColorStop(0, '#dde8ec');
+      wallGrad.addColorStop(1, '#c3d5dd');
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(TILE, 0, FAC_W - TILE * 2, TILE * 2);
+      ctx.fillStyle = '#8fa6b0';
+      ctx.fillRect(TILE, TILE * 2 - 10, FAC_W - TILE * 2, 10);
+      ctx.fillStyle = '#7c939e';
+      ctx.fillRect(TILE - 12, 0, 12, FAC_H);
+      ctx.fillRect(FAC_W - TILE, 0, 12, FAC_H);
+      ctx.fillRect(TILE - 12, FAC_H - 14, FAC_W - TILE * 2 + 24, 14);
+
+      // ========== ARCHITECTURAL ROOM PARTITION WALLS & GLASS DOORWAYS ==========
+      const drawHWall = (x1: number, x2: number, y: number, glass = true) => {
+        // Wall shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.fillRect(x1, y + 10, x2 - x1, 6);
+        // Aluminum frame base
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x1, y, x2 - x1, 12);
+        // Cleanroom glass strip on top
+        if (glass) {
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(x1 + 4, y + 2, x2 - x1 - 8, 5);
+        }
+      };
+
+      const drawDoorThreshold = (x: number, y: number, w: number, label: string) => {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(x, y, w, 12);
+        ctx.strokeStyle = '#eab308';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, y + 1, w - 4, 10);
+        // Door posts
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(x - 5, y - 2, 6, 16);
+        ctx.fillRect(x + w - 1, y - 2, 6, 16);
+        if (label) {
+          ctx.fillStyle = '#475569';
+          ctx.font = 'bold 9px "Noto Sans SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(label, x + w / 2, y + 23);
+        }
+      };
+
+      // Vertical Wall separating Room 1 (Warehouse/IQC) & Room 2 (Director Office)
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(738, 96, 12, 162);
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(741, 106, 6, 140);
+
+      // Horizontal Wall between Top Rooms (Warehouse/Office) & Room 3 (SMT) — with 2 wide doorways!
+      drawHWall(48, 220, 252, true);
+      drawDoorThreshold(220, 252, 110, '🚪 物料通道');
+      drawHWall(330, 815, 252, true);
+      drawDoorThreshold(815, 252, 110, '🚪 办公室门');
+      drawHWall(925, FAC_W - TILE, 252, true);
+
+      // Horizontal Glass Cleanroom Wall between Room 3 (SMT) & Room 4 (ASSY/TE/Packing) — with 2 wide airlock doors!
+      drawHWall(48, 250, 480, true);
+      drawDoorThreshold(250, 480, 120, '🚪 风淋通道');
+      drawHWall(370, 995, 480, true);
+      drawDoorThreshold(995, 480, 120, '🚪 出货通道');
+      drawHWall(1115, FAC_W - TILE, 480, true);
+
+      // Room Plaques mounted neatly on each room!
+      const drawRoomPlaque = (x: number, y: number, text: string, bg: string) => {
+        ctx.font = 'bold 10.5px "Be Vietnam Pro", sans-serif';
+        const w = ctx.measureText(text).width + 18;
+        ctx.fillStyle = bg;
+        drawRoundRect(ctx, x, y, w, 20, 7);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.fillText(text, x + 9, y + 13.5);
+      };
+      drawRoomPlaque(174, 104, '📦 PHÒNG 1: KHO SMD & IQC (物料仓)', '#475569');
+      drawRoomPlaque(766, 104, '🏢 PHÒNG 2: CHỦ QUẢN & HỢP ĐỒNG OEM (办公室)', '#b45309');
+      drawRoomPlaque(62, 270, '⚡ PHÒNG 3: XƯỞNG SẠCH SMT (SMT无尘车间)', '#0369a1');
+      drawRoomPlaque(62, 498, '🔬 PHÒNG 4: LẮP RÁP ASSY • TEST TE • FQC & XUẤT HÀNG', '#6d28d9');
+
+      // LED Kanban Board
+      ctx.fillStyle = '#0f172a';
+      drawRoundRect(ctx, FAC_W / 2 - 250, 14, 500, 50, 12);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '900 14px "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `🏭 电子厂看板 • ${W.kanban.rankZh} | 出货: ${W.kanban.producedOk}/${W.kanban.targetQty} | 良率: ${W.kanban.yieldPct}%`,
+        FAC_W / 2,
+        44
+      );
+
+      // Render Custom Conveyor Segments (conveyor_seg.png) when unlocked!
+      const convImg = spriteCache.conveyor_seg;
+      if (W.autoBeltSMT && convImg?.complete) {
+        ctx.drawImage(convImg, 405, 332, 82, 58);
+        ctx.drawImage(convImg, 646, 332, 82, 58);
+        ctx.drawImage(convImg, 916, 332, 82, 58);
+      } else {
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.45)';
+        ctx.font = '900 22px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('❯', 444, 368);
+        ctx.fillText('❯', 674, 368);
+        ctx.fillText('❯', 944, 368);
+      }
+
+      if (W.autoBeltFATP && convImg?.complete) {
+        ctx.drawImage(convImg, 418, 562, 86, 60);
+        ctx.drawImage(convImg, 678, 562, 86, 60);
+        ctx.drawImage(convImg, 962, 562, 86, 60);
+      }
+
+      // Interactive Floor Zones
+      const zones = getActiveZones(W);
+      for (const z of zones) {
+        const isStanding = W.player.standZoneId === z.id;
+        const isBuild = z.kind.startsWith('build_');
+        const canAfford = !isBuild || W.money >= (z.cost || 0);
+
+        ctx.save();
+        ctx.translate(z.x, z.y);
+
+        ctx.fillStyle = isBuild
+          ? canAfford
+            ? 'rgba(34, 197, 94, 0.24)'
+            : 'rgba(148, 163, 184, 0.2)'
+          : z.kind === 'ship'
+          ? 'rgba(16, 185, 129, 0.16)'
+          : z.kind === 'office'
+          ? 'rgba(245, 158, 11, 0.22)'
+          : z.kind === 'upgrades'
+          ? 'rgba(124, 58, 237, 0.18)'
+          : z.kind === 'trash'
+          ? 'rgba(239, 68, 68, 0.16)'
+          : 'rgba(14, 165, 233, 0.16)';
+
+        ctx.strokeStyle = isBuild
+          ? canAfford
+            ? '#16a34a'
+            : '#94a3b8'
+          : z.kind === 'ship'
+          ? '#059669'
+          : z.kind === 'office'
+          ? '#d97706'
+          : z.kind === 'upgrades'
+          ? '#7c3aed'
+          : z.kind === 'trash'
+          ? '#dc2626'
+          : '#0284c7';
+
+        ctx.lineWidth = isStanding ? 3.5 : 2;
+        ctx.setLineDash(isBuild ? [6, 4] : []);
+        drawRoundRect(ctx, -z.radius + 3, -25, (z.radius - 3) * 2, 50, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (isStanding && W.player.standProgress > 0) {
+          ctx.fillStyle = isBuild ? 'rgba(34, 197, 94, 0.45)' : 'rgba(14, 165, 233, 0.42)';
+          drawRoundRect(ctx, -z.radius + 3, -25, (z.radius - 3) * 2 * W.player.standProgress, 50, 12);
+          ctx.fill();
+        }
+
+        if (z.kind !== 'ship') {
+          ctx.textAlign = 'center';
+          ctx.font = '16px sans-serif';
+          ctx.fillText(z.icon, 0, -4);
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 10px "Noto Sans SC", sans-serif';
+          ctx.fillText(z.hanzi, 0, 10);
+          ctx.fillStyle = isBuild ? (canAfford ? '#15803d' : '#64748b') : '#475569';
+          ctx.font = 'bold 9px "Be Vietnam Pro", sans-serif';
+          ctx.fillText(isBuild ? `${z.label} (${z.cost}¥)` : z.label, 0, 21);
+        }
+        ctx.restore();
+      }
+
+      // Cash Bundles
+      for (const cb of W.cashBundles) {
+        const bounce = Math.sin(cb.age * 5.5) * 3.5;
+        ctx.save();
+        ctx.translate(cb.x, cb.y + bounce);
+        ctx.fillStyle = '#22c55e';
+        ctx.strokeStyle = '#14532d';
+        ctx.lineWidth = 2;
+        drawRoundRect(ctx, -18, -10, 36, 20, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`¥${cb.amount}`, 0, 4);
+        ctx.restore();
+      }
+
+      // Click-to-walk ring
+      if (W.player.targetX !== null && W.player.targetY !== null) {
+        ctx.strokeStyle = 'rgba(2, 132, 199, 0.75)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(W.player.targetX, W.player.targetY, 10 + Math.sin(now * 0.012) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // ========== DEPTH-SORTED CUSTOM SPRITES ==========
+      const renderables: Array<{ y: number; draw: () => void }> = [];
+
+      // Custom Warehouse SMD Shelf (p_shelf_smd.png) & IQC Desk (p_iqc_desk.png)
+      renderables.push({
+        y: 168,
+        draw: () => {
+          if (spriteCache.p_shelf_smd?.complete) {
+            ctx.drawImage(spriteCache.p_shelf_smd, 92, 104, 68, 92);
+          }
+          if (spriteCache.p_iqc_desk?.complete) {
+            ctx.drawImage(spriteCache.p_iqc_desk, 598, 126, 98, 98);
+          }
+        },
+      });
+
+      // Custom SMT Entry Loader (m_loader.png) at far left of SMT Line!
+      renderables.push({
+        y: 365,
+        draw: () => {
+          if (spriteCache.m_loader?.complete) {
+            ctx.drawImage(spriteCache.m_loader, 118, 294, 92, 124);
+          }
+          ctx.fillStyle = '#0f172a';
+          drawRoundRect(ctx, 118, 412, 92, 18, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 10px "Noto Sans SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('上板机 • Loader', 164, 424);
+        },
+      });
+
+      // Custom Packing & Shipping Pallet (m_packing.png) at bottom-right!
+      renderables.push({
+        y: 595,
+        draw: () => {
+          if (spriteCache.m_packing?.complete) {
+            ctx.drawImage(spriteCache.m_packing, 1084, 514, 122, 120);
+          }
+          ctx.fillStyle = '#059669';
+          drawRoundRect(ctx, 1084, 632, 122, 20, 7);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 10.5px "Noto Sans SC", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('📦 包装出货 • Xuất Hàng', 1145, 646);
+        },
+      });
+
+      // Office Desk (p_office_desk.png) + Director Wang (director.png) + VIP Client (client_vip.png)!
+      renderables.push({
+        y: 196,
+        draw: () => {
+          if (spriteCache.p_office_desk?.complete) {
+            ctx.drawImage(spriteCache.p_office_desk, 1068, 128, 122, 110);
+          }
+          drawChibiSprite(ctx, 1064, 198, 'director', 0, false, now, 1, null, '王厂长 (Sếp)', 'rgba(30, 58, 138, 0.9)');
+          drawChibiSprite(ctx, 1186, 208, 'client_vip', 0, false, now, -1, null, '客户 (Khách OEM)', 'rgba(180, 83, 9, 0.9)');
+        },
+      });
+
+      // All 7 Unlocked Production Stations using 100% custom sprites!
+      for (const st of W.stations) {
+        if (!st.unlocked) continue;
+        renderables.push({
+          y: st.y + 18,
+          draw: () => {
+            ctx.save();
+            ctx.translate(st.x, st.y);
+            const isAlarm = Boolean(st.alarm);
+
+            // Soft ground shadow
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+            ctx.beginPath();
+            ctx.ellipse(0, st.drawH / 2 - 12, st.drawW / 2 - 4, 16, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            const img = spriteCache[st.sprite];
+            if (img && img.complete && img.naturalWidth > 0) {
+              // Subtle working hum vibration while processing!
+              const hum = st.processing && !isAlarm ? Math.sin(now * 0.05) * 1.2 : 0;
+              ctx.drawImage(img, -st.drawW / 2 + hum, -st.drawH / 2, st.drawW, st.drawH);
+            }
+
+            // Status LED Beacon Dot
+            ctx.fillStyle = isAlarm
+              ? Math.sin(now * 0.015) > 0
+                ? '#ef4444'
+                : '#7f1d1d'
+              : st.processing
+              ? '#22c55e'
+              : '#eab308';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(st.drawW / 2 - 10, -st.drawH / 2 + 12, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Input Queue Badge
+            if (st.inputQueue > 0) {
+              ctx.fillStyle = '#0284c7';
+              drawRoundRect(ctx, -st.drawW / 2, -st.drawH / 2 - 6, 36, 18, 6);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.font = 'bold 10px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`+${st.inputQueue}`, -st.drawW / 2 + 18, -st.drawH / 2 + 6.5);
+            }
+
+            // Processing Progress Bar
+            if (st.processing) {
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+              drawRoundRect(ctx, -40, -st.drawH / 2 - 14, 80, 10, 5);
+              ctx.fill();
+              ctx.fillStyle = '#22c55e';
+              drawRoundRect(ctx, -38, -st.drawH / 2 - 12, 76 * Math.min(1, st.processProgress), 6, 3);
+              ctx.fill();
+            }
+
+            // Output Tray Pill
+            if (st.outputCount > 0) {
+              const pulse = Math.sin(now * 0.008) * 3;
+              ctx.fillStyle = '#fef9c3';
+              ctx.strokeStyle = '#ca8a04';
+              ctx.lineWidth = 2.2;
+              drawRoundRect(ctx, -46, -st.drawH / 2 - 32 + pulse, 92, 24, 10);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#854d0e';
+              ctx.font = 'bold 11px "Be Vietnam Pro", sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(`${st.produces.icon} Lấy (${st.outputCount})`, 0, -st.drawH / 2 - 16 + pulse);
+            }
+
+            // Station Label Pill
+            const mText = `${st.hanzi} • ${st.labelVi}`;
+            ctx.font = 'bold 10px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            const bw = Math.max(96, ctx.measureText(mText).width + 16);
+            ctx.fillStyle = isAlarm ? '#dc2626' : '#0f172a';
+            drawRoundRect(ctx, -bw / 2, st.drawH / 2 - 6, bw, 18, 6);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(mText, 0, st.drawH / 2 + 6.5);
+
+            // Alarm Speech Bubble
+            if (st.alarm) {
+              const def = ALARMS[st.alarm];
+              const text = `${!W.hideIcons ? def.icon + ' ' : ''}${def.hanzi}`;
+              ctx.font = 'bold 12px "Noto Sans SC", sans-serif';
+              const tw = Math.max(132, ctx.measureText(text).width + 24);
+              const bh = !W.hidePinyin ? 40 : 26;
+              const by = -st.drawH / 2 - 42;
+
+              ctx.fillStyle = '#fff1f2';
+              ctx.strokeStyle = '#e11d48';
+              ctx.lineWidth = 2.2;
+              drawRoundRect(ctx, -tw / 2, by - bh / 2, tw, bh, 10);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = '#be123c';
+              ctx.fillText(text, 0, by - (bh > 30 ? 3 : -4));
+              if (!W.hidePinyin) {
+                ctx.fillStyle = '#9f1239';
+                ctx.font = '600 9.5px "Be Vietnam Pro", sans-serif';
+                ctx.fillText(def.pinyin, 0, by + 11);
+              }
+            }
+
+            ctx.restore();
+          },
+        });
+      }
+
+      // Hired AI Workers (4 custom ESD sprites!)
+      for (const w of W.workers) {
+        const wMoving = Math.hypot(w.targetX - w.x, w.targetY - w.y) > 7;
+        renderables.push({
+          y: w.y,
+          draw: () =>
+            drawChibiSprite(ctx, w.x, w.y, w.spriteKey, w.walkPhase, wMoving, now, w.facing, w.carried, `${w.nameVi} (${w.nameZh})`, 'rgba(22, 163, 74, 0.9)'),
+        });
+      }
+
+      // Player Character (player.png!)
+      renderables.push({
+        y: W.player.y,
+        draw: () =>
+          drawChibiSprite(
+            ctx,
+            W.player.x,
+            W.player.y,
+            'player',
+            W.player.walkPhase,
+            isPlayerWalking,
+            now,
+            W.player.facing,
+            W.player.carried,
+            `Bạn (${W.kanban.rankCode})`,
+            'rgba(2, 132, 199, 0.94)',
+            W.player.emote
+          ),
+      });
+
+      renderables.sort((a, b) => a.y - b.y);
+      renderables.forEach((r) => r.draw());
+
+      // Bobbing Objective Pointer Arrow
+      const guidePt = getNextGuidancePoint(W);
+      if (guidePt) {
+        const arrowBob = Math.sin(now * 0.009) * 5;
+        ctx.save();
+        ctx.translate(guidePt.x, guidePt.y + arrowBob);
+        ctx.fillStyle = guidePt.color;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 10);
+        ctx.lineTo(-9, -6);
+        ctx.lineTo(9, -6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Particles
+      for (const pt of W.particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.maxLife);
+        ctx.fillStyle = pt.color;
+        if (pt.shape === 'rect') {
+          ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+        } else {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Floating +¥ Texts
+      for (const ft of W.floatTexts) {
+        ctx.globalAlpha = Math.max(0, 1 - ft.age / 1.3);
+        ctx.fillStyle = ft.color;
+        ctx.font = '900 17px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
+
+      if (joystickRef.current.active) {
+        const j = joystickRef.current;
+        ctx.strokeStyle = 'rgba(2, 132, 199, 0.5)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(j.ox, j.oy, 38, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const dx = j.cx - j.ox;
+        const dy = j.cy - j.oy;
+        const dist = Math.min(30, Math.hypot(dx, dy));
+        const ang = Math.atan2(dy, dx);
+        ctx.fillStyle = 'rgba(2, 132, 199, 0.85)';
+        ctx.beginPath();
+        ctx.arc(j.ox + Math.cos(ang) * dist, j.oy + Math.sin(ang) * dist, 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      animId = requestAnimationFrame(loop);
+    };
+
+    animId = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [worldRef, paused, onZoneTrigger, onStationInteract, onStationFinished, onAutoShipBoard, onCollectCash]);
+
+  const downPos = useRef<{ x: number; y: number } | null>(null);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    downPos.current = { x, y };
+    joystickRef.current = { active: false, ox: x, oy: y, cx: x, cy: y };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!downPos.current) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (Math.hypot(x - downPos.current.x, y - downPos.current.y) > 16) {
+      joystickRef.current.active = true;
+      joystickRef.current.cx = x;
+      joystickRef.current.cy = y;
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (!joystickRef.current.active && downPos.current) {
+      const W = worldRef.current;
+      const { scale, offsetX, offsetY } = transformRef.current;
+      W.player.targetX = Math.max(72, Math.min(FAC_W - 72, (x - offsetX) / scale));
+      W.player.targetY = Math.max(150, Math.min(FAC_H - 44, (y - offsetY) / scale));
+    }
+    downPos.current = null;
+    joystickRef.current.active = false;
+  };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      className="w-full h-full block touch-none select-none cursor-pointer"
+    />
+  );
+};
+
+export type { MachineStageId, SupplyItemId };
