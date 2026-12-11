@@ -16,7 +16,19 @@ import {
   Mic,
   Eye,
   Users,
+  Calendar,
+  Zap,
 } from 'lucide-react';
+import {
+  getDailyKpiTarget,
+  getTodayDateStr,
+  MORNING_BRIEFINGS,
+} from './data/learningExpansion';
+import {
+  EndOfDayModal,
+  MorningBriefingModal,
+  QuickStudyDrillModal,
+} from './components/LearningHubModals';
 import {
   ALARMS,
   FACTORY_WECHAT_TASKS,
@@ -101,6 +113,11 @@ function makeWorker(id: string): AIWorker | null {
 export default function App() {
   const [phase, setPhase] = useState<'title' | 'interview' | 'playing'>('title');
   const [gameMode, setGameMode] = useState<'career' | 'founder'>('founder');
+  const [day, setDay] = useState(1);
+  const [dailyStreak, setDailyStreak] = useState(1);
+  const [boardsToday, setBoardsToday] = useState(0);
+  const [moneyToday, setMoneyToday] = useState(0);
+  const [practicedToday, setPracticedToday] = useState<string[]>([]);
   const [money, setMoney] = useState(120);
   const [careerXp, setCareerXp] = useState(0);
   const [producedTotal, setProducedTotal] = useState(0);
@@ -129,6 +146,9 @@ export default function App() {
   const [showContracts, setShowContracts] = useState(false);
   const [showNotebook, setShowNotebook] = useState(false);
   const [showSpeakingReport, setShowSpeakingReport] = useState(false);
+  const [showQuickDrill, setShowQuickDrill] = useState(false);
+  const [showMorningBriefing, setShowMorningBriefing] = useState(false);
+  const [showEndOfDay, setShowEndOfDay] = useState(false);
   const [promotedRank, setPromotedRank] = useState<CareerRank | null>(null);
   const [writingModal, setWritingModal] = useState<{ open: boolean; char?: string }>({ open: false });
   const [pendingWeChat, setPendingWeChat] = useState<FactoryWeChatTask | null>(null);
@@ -206,8 +226,20 @@ export default function App() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const p = JSON.parse(raw);
+        if (typeof p.day === 'number') setDay(p.day);
         if (typeof p.money === 'number') setMoney(p.money);
         if (typeof p.careerXp === 'number') setCareerXp(p.careerXp);
+        // Track real-world calendar Daily Streak!
+        const today = getTodayDateStr();
+        if (p.lastPlayDate) {
+          if (p.lastPlayDate === today) {
+            setDailyStreak(p.dailyStreak || 1);
+          } else {
+            const prevD = new Date(p.lastPlayDate);
+            const diffDays = Math.round((new Date(today).getTime() - prevD.getTime()) / 86400000);
+            setDailyStreak(diffDays === 1 ? (p.dailyStreak || 1) + 1 : 1);
+          }
+        }
         if (p.skills) setSkills(p.skills);
         if (p.masteryMap) setMasteryMap(p.masteryMap);
         if (p.upgrades) {
@@ -237,6 +269,9 @@ export default function App() {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
+          day,
+          dailyStreak,
+          lastPlayDate: getTodayDateStr(),
           money,
           careerXp,
           skills,
@@ -250,7 +285,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [phase, money, careerXp, skills, masteryMap, upgrades]);
+  }, [phase, day, dailyStreak, money, careerXp, skills, masteryMap, upgrades]);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
     setToast({ text, tone });
@@ -317,6 +352,9 @@ export default function App() {
     showContracts ||
     showNotebook ||
     showSpeakingReport ||
+    showQuickDrill ||
+    showMorningBriefing ||
+    showEndOfDay ||
     Boolean(promotedRank) ||
     writingModal.open ||
     showWeChat;
@@ -378,6 +416,16 @@ export default function App() {
       setProducedTotal((n) => n + count);
       setOkTotal((n) => n + count);
       setStreak((s) => s + count);
+      setMoneyToday((m) => m + eachEarned * count);
+      setPracticedToday((p) => [...p, 'liangpin', 'channeng']);
+      setBoardsToday((prev) => {
+        const next = prev + count;
+        const kpi = getDailyKpiTarget(day);
+        if (prev < kpi && next >= kpi) {
+          setTimeout(() => setShowEndOfDay(true), 1200);
+        }
+        return next;
+      });
 
       for (let i = 0; i < count; i++) {
         W.cashBundles.push({
@@ -415,7 +463,7 @@ export default function App() {
           : 'Xuất hàng thành công! Nhặt thưởng KPI 💰 để thăng chức lên cấp bậc tiếp theo!'
       );
     },
-    [upgrades, muted, gameMode, awardCareerXp, awardSkillXp, recordVocab, showToast]
+    [upgrades, muted, gameMode, day, awardCareerXp, awardSkillXp, recordVocab, showToast]
   );
 
   const handleStationFinished = useCallback(
@@ -907,6 +955,10 @@ export default function App() {
             </div>
           </button>
 
+          <div className="px-3 py-1.5 rounded-2xl bg-slate-900/90 text-white border-b-3 border-black/40 shadow-md text-xs font-black inline-flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-amber-300" />
+            Ngày {day}/30 • KPI {boardsToday}/{getDailyKpiTarget(day)}
+          </div>
           <div className="px-3.5 py-2 rounded-2xl bg-white/95 border-2 border-emerald-400 border-b-4 shadow-md text-sm font-mono-num font-black text-emerald-700">
             💵 {money}¥
           </div>
@@ -953,6 +1005,15 @@ export default function App() {
             <MessageCircle className="w-4 h-4" /> WeChat!
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setShowQuickDrill(true)}
+          className="px-3 py-2 rounded-2xl bg-amber-400 hover:bg-amber-300 border-2 border-amber-500 border-b-4 active:border-b-2 active:translate-y-0.5 text-slate-900 text-xs font-black shadow inline-flex items-center gap-1.5 cursor-pointer"
+          title="Học nhanh 1 phút ở mọi nơi (SRS)"
+        >
+          <Zap className="w-4 h-4 fill-slate-900" />
+          <span className="hidden sm:inline">Ôn Nhanh</span>
+        </button>
         <button
           type="button"
           onClick={() => setShowSpeakingReport(true)}
@@ -1134,6 +1195,63 @@ export default function App() {
       )}
 
       {/* MODALS */}
+      {showMorningBriefing && (
+        <MorningBriefingModal
+          day={day}
+          briefing={MORNING_BRIEFINGS[(day - 1) % MORNING_BRIEFINGS.length]}
+          onComplete={(rew, vocabIds) => {
+            playSfx('coin', muted);
+            setMoney((m) => m + rew);
+            awardCareerXp(25);
+            awardSkillXp('listening', 18);
+            awardSkillXp('speaking', 18);
+            recordVocab(vocabIds, true);
+            setPracticedToday((p) => [...p, ...vocabIds]);
+            setShowMorningBriefing(false);
+            showToast(`🌅 Họp đầu ca xuất sắc! +${rew}¥ & +XP Giao Tiếp`, 'ok');
+          }}
+          onSkip={() => setShowMorningBriefing(false)}
+        />
+      )}
+
+      {showEndOfDay && (
+        <EndOfDayModal
+          day={day}
+          dailyStreak={dailyStreak}
+          boardsToday={boardsToday}
+          moneyEarnedToday={moneyToday}
+          yieldPct={yieldPct}
+          practicedIds={practicedToday}
+          onNextDay={() => {
+            const attendanceBonus = 30 + day * 5;
+            setMoney((m) => m + attendanceBonus);
+            setDay((d) => d + 1);
+            setBoardsToday(0);
+            setMoneyToday(0);
+            setPracticedToday([]);
+            setShowEndOfDay(false);
+            setShowMorningBriefing(true);
+            playSfx('levelup', muted);
+          }}
+        />
+      )}
+
+      {showQuickDrill && (
+        <QuickStudyDrillModal
+          masteryMap={masteryMap}
+          onFinish={(correctCount, ids) => {
+            playSfx('coin', muted);
+            setMoney((m) => m + correctCount * 10);
+            awardCareerXp(correctCount * 6);
+            awardSkillXp('listening', correctCount * 8);
+            awardSkillXp('reading', correctCount * 8);
+            recordVocab(ids, correctCount >= 3);
+            setPracticedToday((p) => [...p, ...ids]);
+          }}
+          onClose={() => setShowQuickDrill(false)}
+        />
+      )}
+
       {promotedRank && (
         <PromotionModal rank={promotedRank} onClose={() => setPromotedRank(null)} />
       )}

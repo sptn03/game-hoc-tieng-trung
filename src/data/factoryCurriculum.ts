@@ -1,3 +1,4 @@
+import { EXTRA_WECHAT_TASKS, EXTRA_WORKPLACE_VOCAB } from './learningExpansion';
 import {
   AlarmDef,
   AlarmTypeId,
@@ -176,6 +177,7 @@ export const FACTORY_VOCAB: FactoryVocabItem[] = [
   { id: 'qianhetong', hanzi: '签合同', pinyin: 'qiān hétong', meaningVi: 'Ký hợp đồng', category: 'contract', hskLevel: 4, icon: '✍️', writableChar: '合' },
   { id: 'jiaoqi', hanzi: '交期', pinyin: 'jiāoqī', meaningVi: 'Hạn giao hàng (Lead time)', category: 'contract', hskLevel: 4, icon: '📅' },
   { id: 'danjia', hanzi: '单价', pinyin: 'dānjià', meaningVi: 'Đơn giá sản phẩm', category: 'contract', hskLevel: 4, icon: '💰' },
+  ...EXTRA_WORKPLACE_VOCAB,
 ];
 
 export const SUPPLY_ITEMS: SupplyItemDef[] = [
@@ -522,6 +524,7 @@ export const FACTORY_WECHAT_TASKS: FactoryWeChatTask[] = [
     ],
     rewardMoney: 42,
   },
+  ...EXTRA_WECHAT_TASKS,
 ];
 
 export function getRankForXp(careerXp: number): CareerRank {
