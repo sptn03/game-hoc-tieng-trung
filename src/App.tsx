@@ -39,6 +39,7 @@ import {
   StaffManagementModal,
   XRayInspectionModal,
 } from './components/DeepGameplayModals';
+import { PwaInstallButton } from './components/PwaInstallButton';
 import {
   getChapterForDay,
   getDailyKpiTarget,
@@ -1030,6 +1031,8 @@ export default function App() {
               <div className="text-[11px] font-bold">Viết & Pinyin</div>
             </div>
           </div>
+
+          <PwaInstallButton variant="banner" />
         </div>
       </div>
     );
@@ -1235,6 +1238,7 @@ export default function App() {
 
       {/* TOP-RIGHT TACTILE 3D GAME BUTTONS */}
       <div className="fixed top-3 right-3 z-20 flex items-center gap-1.5 flex-wrap justify-end">
+        <PwaInstallButton variant="compact" />
         {pendingWeChat && (
           <button
             type="button"
