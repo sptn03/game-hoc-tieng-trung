@@ -18,7 +18,27 @@ import {
   Users,
   Calendar,
   Zap,
+  Building2,
+  GraduationCap,
 } from 'lucide-react';
+import {
+  FACTORY_BRANCHES,
+  FactoryBranch,
+  HR_EVENTS,
+  HrEventScenario,
+  NEGOTIATION_SCENARIOS,
+  NegotiationScenario,
+  XRAY_CASES,
+  XRayCase,
+} from './data/deepSystemsData';
+import {
+  ChineseAcademyModal,
+  FactorySwitcherModal,
+  HrEventModal,
+  NegotiationBattleModal,
+  StaffManagementModal,
+  XRayInspectionModal,
+} from './components/DeepGameplayModals';
 import {
   getChapterForDay,
   getDailyKpiTarget,
@@ -157,6 +177,21 @@ export default function App() {
   const [ateLunchToday, setAteLunchToday] = useState(false);
   const [containerFill, setContainerFill] = useState(0);
   const [containersExported, setContainersExported] = useState(0);
+  const [factoryTier, setFactoryTier] = useState<1 | 2 | 3>(1);
+  const [unlockedFactories, setUnlockedFactories] = useState<number[]>([1]);
+  const [staffLevels, setStaffLevels] = useState<Record<string, number>>({});
+  const [teamMood, setTeamMood] = useState(85);
+  const [rushTimeLeft, setRushTimeLeft] = useState(0);
+  const [pendingEvent, setPendingEvent] = useState<{
+    kind: 'negotiation' | 'xray' | 'hr' | 'rush';
+    label: string;
+  } | null>(null);
+  const [showFactorySwitcher, setShowFactorySwitcher] = useState(false);
+  const [showStaffMgmt, setShowStaffMgmt] = useState(false);
+  const [showAcademy, setShowAcademy] = useState(false);
+  const [activeNegotiation, setActiveNegotiation] = useState<NegotiationScenario | null>(null);
+  const [activeXRay, setActiveXRay] = useState<XRayCase | null>(null);
+  const [activeHrEvent, setActiveHrEvent] = useState<HrEventScenario | null>(null);
   const [promotedRank, setPromotedRank] = useState<CareerRank | null>(null);
   const [writingModal, setWritingModal] = useState<{ open: boolean; char?: string }>({ open: false });
   const [pendingWeChat, setPendingWeChat] = useState<FactoryWeChatTask | null>(null);
@@ -202,6 +237,8 @@ export default function App() {
     hideIcons: false,
     unlockedUpgrades: [],
     containerFill: 0,
+    factoryTier: 1,
+    rushOrderActive: false,
     kanban: {
       rankCode: 'OP',
       rankZh: '产线作业员',
@@ -225,7 +262,15 @@ export default function App() {
     const purchased = upgrades.filter((u) => u.purchased).map((u) => u.id);
     W.unlockedUpgrades = purchased;
     W.containerFill = containerFill;
+    W.factoryTier = factoryTier;
+    W.rushOrderActive = rushTimeLeft > 0;
+    const branch = FACTORY_BRANCHES.find((b) => b.tier === factoryTier) || FACTORY_BRANCHES[0];
+    const totalStaffExtraLv = Object.values(staffLevels).reduce((sum, lv) => sum + Math.max(0, lv - 1), 0);
+    const moodSpeedMult = teamMood >= 80 ? 1.2 : teamMood < 45 ? 0.85 : 1;
     W.speedMult =
+      branch.speedMult *
+      moodSpeedMult *
+      (1 + totalStaffExtraLv * 0.04) *
       (purchased.includes('up_auto_loader') ? 1.35 : 1) *
       (purchased.includes('up_highspeed_smt') ? 1.25 : 1) *
       (purchased.includes('up_laser_qr') ? 1.15 : 1) *
@@ -234,7 +279,7 @@ export default function App() {
       (ateLunchToday ? 1.25 : 1);
     W.hideIcons = skills.reading.level >= 4;
     W.hidePinyin = skills.reading.level >= 6;
-  }, [money, currentRank, activeContract, producedTotal, yieldPct, upgrades, skills.reading.level, containerFill, ateLunchToday]);
+  }, [money, currentRank, activeContract, producedTotal, yieldPct, upgrades, skills.reading.level, containerFill, ateLunchToday, factoryTier, rushTimeLeft, staffLevels, teamMood]);
 
   // Load saved progress
   useEffect(() => {
@@ -272,6 +317,10 @@ export default function App() {
         }
         if (typeof p.containerFill === 'number') setContainerFill(p.containerFill);
         if (typeof p.containersExported === 'number') setContainersExported(p.containersExported);
+        if (p.factoryTier === 1 || p.factoryTier === 2 || p.factoryTier === 3) setFactoryTier(p.factoryTier);
+        if (Array.isArray(p.unlockedFactories)) setUnlockedFactories(p.unlockedFactories);
+        if (p.staffLevels && typeof p.staffLevels === 'object') setStaffLevels(p.staffLevels);
+        if (typeof p.teamMood === 'number') setTeamMood(p.teamMood);
         if (p.unlockedStations) {
           worldRef.current.stations = worldRef.current.stations.map((s) => ({
             ...s,
@@ -304,6 +353,10 @@ export default function App() {
           upgrades,
           containerFill,
           containersExported,
+          factoryTier,
+          unlockedFactories,
+          staffLevels,
+          teamMood,
           unlockedStations,
           autoBeltSMT: worldRef.current.autoBeltSMT,
           autoBeltFATP: worldRef.current.autoBeltFATP,
@@ -312,7 +365,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [phase, day, dailyStreak, money, careerXp, skills, masteryMap, upgrades, containerFill, containersExported]);
+  }, [phase, day, dailyStreak, money, careerXp, skills, masteryMap, upgrades, containerFill, containersExported, factoryTier, unlockedFactories, staffLevels, teamMood]);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
     setToast({ text, tone });
@@ -384,6 +437,12 @@ export default function App() {
     showEndOfDay ||
     showCanteenModal ||
     showContainerModal ||
+    showFactorySwitcher ||
+    showStaffMgmt ||
+    showAcademy ||
+    Boolean(activeNegotiation) ||
+    Boolean(activeXRay) ||
+    Boolean(activeHrEvent) ||
     Boolean(promotedRank) ||
     writingModal.open ||
     showWeChat;
@@ -406,6 +465,23 @@ export default function App() {
         if (Math.random() < 0.035) {
           playSfx('ding', muted);
           return FACTORY_WECHAT_TASKS[Math.floor(Math.random() * FACTORY_WECHAT_TASKS.length)];
+        }
+        return null;
+      });
+
+      setRushTimeLeft((t) => (t > 0 ? t - 1 : 0));
+
+      setPendingEvent((prev) => {
+        if (prev) return prev;
+        if (Math.random() < 0.045) {
+          playSfx('ding', muted);
+          const pool: Array<{ kind: 'negotiation' | 'xray' | 'hr' | 'rush'; label: string }> = [
+            { kind: 'negotiation', label: '🤝 Đàm Phán VIP!' },
+            { kind: 'xray', label: '☢️ Soi X-Ray BGA!' },
+            { kind: 'hr', label: '💬 Nhân Sự Báo Cáo!' },
+            { kind: 'rush', label: '⚡ Đơn Gấp x3 (45s)!' },
+          ];
+          return pool[Math.floor(Math.random() * pool.length)];
         }
         return null;
       });
@@ -440,7 +516,13 @@ export default function App() {
       };
       const basePrice = priceMap[kind] ?? 35;
       const hasUp = (id: string) => upgrades.some((u) => u.id === id && u.purchased);
+      const branch = FACTORY_BRANCHES.find((b) => b.tier === factoryTier) || FACTORY_BRANCHES[0];
+      const staffRevLv = ((staffLevels['staff_te'] || 1) - 1) * 0.12 + ((staffLevels['staff_ie'] || 1) - 1) * 0.12;
+      const rushMult = rushTimeLeft > 0 ? 3.0 : 1;
       const revMult =
+        branch.revMult *
+        rushMult *
+        (1 + staffRevLv) *
         (hasUp('up_pneumatic_fixture') ? 1.25 : 1) *
         (hasUp('up_spi_3d') ? 1.2 : 1) *
         (hasUp('up_xray_bga') ? 1.35 : 1) *
@@ -509,7 +591,7 @@ export default function App() {
           : 'Xuất hàng thành công! Nhặt thưởng KPI 💰 để thăng chức lên cấp bậc tiếp theo!'
       );
     },
-    [upgrades, muted, gameMode, day, awardCareerXp, awardSkillXp, recordVocab, showToast]
+    [upgrades, muted, gameMode, day, factoryTier, staffLevels, rushTimeLeft, awardCareerXp, awardSkillXp, recordVocab, showToast]
   );
 
   const handleStationFinished = useCallback(
@@ -1097,6 +1179,57 @@ export default function App() {
               {activeContract.contract.targetQty} • ⏱️ {activeContract.timeLeft}s
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowFactorySwitcher(true)}
+            className="px-2.5 py-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-sm text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Building2 className="w-3.5 h-3.5" /> Nhà Máy {factoryTier}/3
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAcademy(true)}
+            className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+          >
+            <GraduationCap className="w-3.5 h-3.5" /> Học Viện
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowStaffMgmt(true)}
+            className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+          >
+            👥 Đội Ngũ ({teamMood}%)
+          </button>
+          {rushTimeLeft > 0 && (
+            <div className="px-2.5 py-1 rounded-xl bg-amber-500 text-white shadow text-[11px] font-black animate-pulse">
+              ⚡ ĐƠN GẤP x3 • {rushTimeLeft}s
+            </div>
+          )}
+          {pendingEvent && (
+            <button
+              type="button"
+              onClick={() => {
+                const ev = pendingEvent;
+                setPendingEvent(null);
+                if (ev.kind === 'negotiation') {
+                  setActiveNegotiation(
+                    NEGOTIATION_SCENARIOS[Math.floor(Math.random() * NEGOTIATION_SCENARIOS.length)]
+                  );
+                } else if (ev.kind === 'xray') {
+                  setActiveXRay(XRAY_CASES[Math.floor(Math.random() * XRAY_CASES.length)]);
+                } else if (ev.kind === 'hr') {
+                  setActiveHrEvent(HR_EVENTS[Math.floor(Math.random() * HR_EVENTS.length)]);
+                } else if (ev.kind === 'rush') {
+                  playSfx('levelup', muted);
+                  setRushTimeLeft(45);
+                  showToast('⚡ KÍCH HOẠT ĐƠN GẤP x3 DOANH THU TRONG 45 GIÂY!', 'ok');
+                }
+              }}
+              className="px-3 py-1 rounded-xl bg-rose-500 hover:bg-rose-600 border-b-2 border-rose-800 text-white shadow-lg text-[11px] font-black animate-bounce cursor-pointer"
+            >
+              {pendingEvent.label}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1390,6 +1523,125 @@ export default function App() {
             showToast(`🚢 Xuất Container #${containersExported + 1} thành công! Thưởng +${reward}¥!`, 'ok');
           }}
           onClose={() => setShowContainerModal(false)}
+        />
+      )}
+
+      {showFactorySwitcher && (
+        <FactorySwitcherModal
+          currentTier={factoryTier}
+          unlockedTiers={unlockedFactories}
+          money={money}
+          rankLevel={currentRank.level}
+          onUnlockAndSwitch={(branch: FactoryBranch) => {
+            if (money < branch.unlockCost) return;
+            playSfx('levelup', muted);
+            setMoney((m) => m - branch.unlockCost);
+            setUnlockedFactories((prev) => Array.from(new Set([...prev, branch.tier])));
+            setFactoryTier(branch.tier);
+            awardCareerXp(90);
+            worldRef.current.screenShake = 8;
+            setShowFactorySwitcher(false);
+            showToast(`🏭 Chúc mừng khai trương ${branch.nameVi}! Doanh thu x${branch.revMult}!`, 'ok');
+          }}
+          onSwitch={(tier) => {
+            playSfx('ding', muted);
+            setFactoryTier(tier);
+            setShowFactorySwitcher(false);
+            showToast(`🏭 Đã chuyển sang Nhà Máy ${tier}!`, 'info');
+          }}
+          onClose={() => setShowFactorySwitcher(false)}
+        />
+      )}
+
+      {showStaffMgmt && (
+        <StaffManagementModal
+          upgrades={upgrades}
+          staffLevels={staffLevels}
+          teamMood={teamMood}
+          money={money}
+          onTrainStaff={(upgradeId, cost) => {
+            if (money < cost) return;
+            playSfx('levelup', muted);
+            setMoney((m) => m - cost);
+            setStaffLevels((prev) => ({ ...prev, [upgradeId]: (prev[upgradeId] || 1) + 1 }));
+            awardCareerXp(25);
+            showToast('⭐ Đào tạo nhân sự thành công! Hiệu suất toàn xưởng tăng rõ rệt!', 'ok');
+          }}
+          onBoostMood={() => {
+            if (money < 40) return;
+            playSfx('coin', muted);
+            setMoney((m) => m - 40);
+            setTeamMood((m) => Math.min(100, m + 20));
+            showToast('🧋 Đã mời cả xưởng uống trà sữa! Tinh thần +20%!', 'ok');
+          }}
+          onOpenHire={() => {
+            setUpgradesInitialTab('staff');
+            setShowUpgrades(true);
+          }}
+          onClose={() => setShowStaffMgmt(false)}
+        />
+      )}
+
+      {showAcademy && (
+        <ChineseAcademyModal
+          onEarnReward={(rew, xp) => {
+            playSfx('coin', muted);
+            setMoney((m) => m + rew);
+            awardCareerXp(xp);
+            awardSkillXp('reading', 16);
+            awardSkillXp('writing', 14);
+          }}
+          onClose={() => setShowAcademy(false)}
+        />
+      )}
+
+      {activeNegotiation && (
+        <NegotiationBattleModal
+          scenario={activeNegotiation}
+          onFinish={(score, reward) => {
+            playSfx('levelup', muted);
+            setMoney((m) => m + reward);
+            setMoneyToday((m) => m + reward);
+            awardCareerXp(50 + score * 8);
+            awardSkillXp('speaking', 24);
+            awardSkillXp('listening', 24);
+            setActiveNegotiation(null);
+            showToast(`🤝 Đàm phán VIP đạt ${score}/6 điểm! Thưởng +${reward}¥!`, 'ok');
+          }}
+          onClose={() => setActiveNegotiation(null)}
+        />
+      )}
+
+      {activeXRay && (
+        <XRayInspectionModal
+          xrayCase={activeXRay}
+          onSuccess={(reward) => {
+            playSfx('levelup', muted);
+            setMoney((m) => m + reward);
+            setMoneyToday((m) => m + reward);
+            awardCareerXp(40);
+            awardSkillXp('reading', 22);
+            setActiveXRay(null);
+            showToast(`☢️ Bắt lỗi X-Ray BGA chính xác! Thưởng +${reward}¥!`, 'ok');
+          }}
+          onClose={() => setActiveXRay(null)}
+        />
+      )}
+
+      {activeHrEvent && (
+        <HrEventModal
+          event={activeHrEvent}
+          onResolve={(moneyDelta, moodDelta, resultVi) => {
+            playSfx('ding', muted);
+            if (moneyDelta !== 0) setMoney((m) => Math.max(0, m + moneyDelta));
+            setTeamMood((m) => Math.max(10, Math.min(100, m + moodDelta)));
+            awardCareerXp(30);
+            awardSkillXp('listening', 16);
+            awardSkillXp('speaking', 16);
+            setActiveHrEvent(null);
+            showToast(`💬 ${resultVi}`, moodDelta >= 0 ? 'ok' : 'err');
+          }}
+          onClose={() => setActiveHrEvent(null)}
         />
       )}
 

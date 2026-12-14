@@ -135,6 +135,8 @@ export interface FactoryWorldRef {
   hideIcons: boolean;
   unlockedUpgrades: string[];
   containerFill: number;
+  factoryTier: 1 | 2 | 3;
+  rushOrderActive: boolean;
   kanban: {
     rankCode: string;
     rankZh: string;
@@ -1338,25 +1340,29 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         ctx.stroke();
       }
 
-      // Room 3 (Middle-Main: x 48..1272, y 258..486): SMT Cleanroom Mint-ESD Tiles
+      // Room 3 (Middle-Main: x 48..1272, y 258..486): SMT Cleanroom (themed by Factory Tier 1/2/3!)
+      const smtLight = W.factoryTier === 3 ? '#fefce8' : W.factoryTier === 2 ? '#ecfeff' : '#f4faf7';
+      const smtDark = W.factoryTier === 3 ? '#fef3c7' : W.factoryTier === 2 ? '#cffafe' : '#e7f3ee';
       for (let ty = 5; ty * TILE < 486; ty++) {
         const y0 = Math.max(258, ty * TILE);
         const th = Math.min(TILE - (y0 - ty * TILE), 486 - y0);
         if (th <= 0) continue;
         for (let tx = 1; tx * TILE < 1272; tx++) {
-          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f4faf7' : '#e7f3ee';
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? smtLight : smtDark;
           const tw = Math.min(TILE, 1272 - tx * TILE);
           ctx.fillRect(tx * TILE, y0, tw, th);
         }
       }
 
-      // Room 4 (Bottom-Main: x 48..1272, y 486..806): ASSY, TE Test & Packing Cool-Blue ESD Tiles
+      // Room 4 (Bottom-Main: x 48..1272, y 486..806): ASSY, TE Test & Packing (themed by Factory Tier 1/2/3!)
+      const fatpLight = W.factoryTier === 3 ? '#eef2ff' : W.factoryTier === 2 ? '#f0fdfa' : '#f1f5fb';
+      const fatpDark = W.factoryTier === 3 ? '#e0e7ff' : W.factoryTier === 2 ? '#ccfbf1' : '#e4ecf7';
       for (let ty = 10; ty * TILE < FAC_H - 14; ty++) {
         const y0 = Math.max(486, ty * TILE);
         const th = Math.min(TILE - (y0 - ty * TILE), FAC_H - 14 - y0);
         if (th <= 0) continue;
         for (let tx = 1; tx * TILE < 1272; tx++) {
-          ctx.fillStyle = (tx + ty) % 2 === 0 ? '#f1f5fb' : '#e4ecf7';
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? fatpLight : fatpDark;
           const tw = Math.min(TILE, 1272 - tx * TILE);
           ctx.fillRect(tx * TILE, y0, tw, th);
         }
@@ -1493,18 +1499,24 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
       drawRoomPlaque(1288, 104, '🍱 PHÒNG 5: CĂNG-TIN & KTX (食堂宿舍)', '#ea580c');
       drawRoomPlaque(1288, 498, '🚚 KHU 6: CỔNG XƯỞNG & CONTAINER', '#0f766e');
 
-      // LED Kanban Board
-      ctx.fillStyle = '#0f172a';
-      drawRoundRect(ctx, FAC_W / 2 - 250, 14, 500, 50, 12);
+      // LED Kanban Board (themed by Factory Tier & Rush Order!)
+      const factoryTag =
+        W.factoryTier === 3
+          ? '👑 EV超级工厂'
+          : W.factoryTier === 2
+          ? '📡 5G智造基地'
+          : '🏭 电子厂看板';
+      ctx.fillStyle = W.rushOrderActive ? '#451a03' : '#0f172a';
+      drawRoundRect(ctx, FAC_W / 2 - 280, 14, 560, 50, 12);
       ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = W.rushOrderActive ? '#fbbf24' : W.factoryTier === 3 ? '#f59e0b' : W.factoryTier === 2 ? '#14b8a6' : '#38bdf8';
+      ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.fillStyle = '#e0f2fe';
+      ctx.fillStyle = W.rushOrderActive ? '#fef08a' : '#e0f2fe';
       ctx.font = '900 14px "Noto Sans SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
-        `🏭 电子厂看板 • ${W.kanban.rankZh} | 出货: ${W.kanban.producedOk}/${W.kanban.targetQty} | 良率: ${W.kanban.yieldPct}%`,
+        `${W.rushOrderActive ? '⚡ 加急插单x3! • ' : ''}${factoryTag} • ${W.kanban.rankZh} | 出货: ${W.kanban.producedOk}/${W.kanban.targetQty} | 良率: ${W.kanban.yieldPct}%`,
         FAC_W / 2,
         44
       );
