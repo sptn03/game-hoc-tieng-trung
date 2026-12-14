@@ -20,11 +20,14 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  getChapterForDay,
   getDailyKpiTarget,
   getTodayDateStr,
   MORNING_BRIEFINGS,
 } from './data/learningExpansion';
 import {
+  CanteenOrderModal,
+  ContainerExportModal,
   EndOfDayModal,
   MorningBriefingModal,
   QuickStudyDrillModal,
@@ -149,6 +152,11 @@ export default function App() {
   const [showQuickDrill, setShowQuickDrill] = useState(false);
   const [showMorningBriefing, setShowMorningBriefing] = useState(false);
   const [showEndOfDay, setShowEndOfDay] = useState(false);
+  const [showCanteenModal, setShowCanteenModal] = useState(false);
+  const [showContainerModal, setShowContainerModal] = useState(false);
+  const [ateLunchToday, setAteLunchToday] = useState(false);
+  const [containerFill, setContainerFill] = useState(0);
+  const [containersExported, setContainersExported] = useState(0);
   const [promotedRank, setPromotedRank] = useState<CareerRank | null>(null);
   const [writingModal, setWritingModal] = useState<{ open: boolean; char?: string }>({ open: false });
   const [pendingWeChat, setPendingWeChat] = useState<FactoryWeChatTask | null>(null);
@@ -192,6 +200,8 @@ export default function App() {
     money: 60,
     hidePinyin: false,
     hideIcons: false,
+    unlockedUpgrades: [],
+    containerFill: 0,
     kanban: {
       rankCode: 'OP',
       rankZh: '产线作业员',
@@ -213,12 +223,18 @@ export default function App() {
       yieldPct,
     };
     const purchased = upgrades.filter((u) => u.purchased).map((u) => u.id);
+    W.unlockedUpgrades = purchased;
+    W.containerFill = containerFill;
     W.speedMult =
       (purchased.includes('up_auto_loader') ? 1.35 : 1) *
-      (purchased.includes('up_highspeed_smt') ? 1.25 : 1);
-    W.hideIcons = skills.reading.level >= 3;
-    W.hidePinyin = skills.reading.level >= 4;
-  }, [money, currentRank, activeContract, producedTotal, yieldPct, upgrades, skills.reading.level]);
+      (purchased.includes('up_highspeed_smt') ? 1.25 : 1) *
+      (purchased.includes('up_laser_qr') ? 1.15 : 1) *
+      (purchased.includes('up_robot_screw') ? 1.25 : 1) *
+      (purchased.includes('staff_me') ? 1.2 : 1) *
+      (ateLunchToday ? 1.25 : 1);
+    W.hideIcons = skills.reading.level >= 4;
+    W.hidePinyin = skills.reading.level >= 6;
+  }, [money, currentRank, activeContract, producedTotal, yieldPct, upgrades, skills.reading.level, containerFill, ateLunchToday]);
 
   // Load saved progress
   useEffect(() => {
@@ -243,10 +259,19 @@ export default function App() {
         if (p.skills) setSkills(p.skills);
         if (p.masteryMap) setMasteryMap(p.masteryMap);
         if (p.upgrades) {
-          setUpgrades(p.upgrades);
-          const bought: string[] = p.upgrades.filter((u: StageUpgrade) => u.purchased).map((u: StageUpgrade) => u.id);
+          const savedMap = new Map<string, boolean>(
+            p.upgrades.map((u: StageUpgrade) => [u.id, Boolean(u.purchased)])
+          );
+          const mergedUpgrades = INITIAL_STAGE_UPGRADES.map((u) => ({
+            ...u,
+            purchased: savedMap.get(u.id) ?? false,
+          }));
+          setUpgrades(mergedUpgrades);
+          const bought: string[] = mergedUpgrades.filter((u) => u.purchased).map((u) => u.id);
           worldRef.current.workers = bought.map(makeWorker).filter(Boolean) as AIWorker[];
         }
+        if (typeof p.containerFill === 'number') setContainerFill(p.containerFill);
+        if (typeof p.containersExported === 'number') setContainersExported(p.containersExported);
         if (p.unlockedStations) {
           worldRef.current.stations = worldRef.current.stations.map((s) => ({
             ...s,
@@ -277,6 +302,8 @@ export default function App() {
           skills,
           masteryMap,
           upgrades,
+          containerFill,
+          containersExported,
           unlockedStations,
           autoBeltSMT: worldRef.current.autoBeltSMT,
           autoBeltFATP: worldRef.current.autoBeltFATP,
@@ -285,7 +312,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [phase, day, dailyStreak, money, careerXp, skills, masteryMap, upgrades]);
+  }, [phase, day, dailyStreak, money, careerXp, skills, masteryMap, upgrades, containerFill, containersExported]);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' | 'info' = 'info') => {
     setToast({ text, tone });
@@ -355,6 +382,8 @@ export default function App() {
     showQuickDrill ||
     showMorningBriefing ||
     showEndOfDay ||
+    showCanteenModal ||
+    showContainerModal ||
     Boolean(promotedRank) ||
     writingModal.open ||
     showWeChat;
@@ -410,8 +439,23 @@ export default function App() {
         fqc_pass: 105,
       };
       const basePrice = priceMap[kind] ?? 35;
-      const teBonus = upgrades.some((u) => u.id === 'up_pneumatic_fixture' && u.purchased) ? 1.25 : 1;
-      const eachEarned = Math.round(basePrice * teBonus);
+      const hasUp = (id: string) => upgrades.some((u) => u.id === id && u.purchased);
+      const revMult =
+        (hasUp('up_pneumatic_fixture') ? 1.25 : 1) *
+        (hasUp('up_spi_3d') ? 1.2 : 1) *
+        (hasUp('up_xray_bga') ? 1.35 : 1) *
+        (hasUp('up_rf_5g') ? 1.45 : 1) *
+        (hasUp('up_wave_solder') ? 1.6 : 1) *
+        (hasUp('staff_ie') ? 1.25 : 1);
+      const eachEarned = Math.round(basePrice * revMult);
+
+      setContainerFill((prev) => {
+        const next = Math.min(6, prev + count);
+        if (prev < 6 && next >= 6) {
+          showToast('🚚 Container đã đầy 6/6 kiện! Ra Khu 6 Cổng Xưởng xuất Hải Quan nhận thưởng lớn!', 'ok');
+        }
+        return next;
+      });
 
       setProducedTotal((n) => n + count);
       setOkTotal((n) => n + count);
@@ -449,9 +493,11 @@ export default function App() {
         const nextOk = prev.producedOk + count;
         if (nextOk >= prev.contract.targetQty) {
           playSfx('levelup', muted);
-          setMoney((m) => m + prev.contract.bonusMoney);
+          const pmcMult = hasUp('staff_pmc') ? 1.35 : 1;
+          const totalBonus = Math.round(prev.contract.bonusMoney * pmcMult);
+          setMoney((m) => m + totalBonus);
           awardCareerXp(55);
-          showToast(`🎉 HOÀN THÀNH HỢP ĐỒNG ${prev.contract.productZh}! Thưởng +${prev.contract.bonusMoney}¥!`, 'ok');
+          showToast(`🎉 HOÀN THÀNH HỢP ĐỒNG ${prev.contract.productZh}! Thưởng +${totalBonus}¥!`, 'ok');
           return null;
         }
         return { ...prev, producedOk: nextOk };
@@ -567,20 +613,20 @@ export default function App() {
         setUpgradesInitialTab('all');
         setShowUpgrades(true);
       } else if (zone.kind === 'canteen') {
-        const phrases = [
-          { zh: '阿姨，来一份红烧肉和米饭！', py: 'Āyí, lái yī fèn hóngshāoròu hé mǐfàn!', vi: 'Cô ơi, cho cháu 1 suất thịt kho tàu và cơm!' },
-          { zh: '多加一点青菜，谢谢阿姨！', py: 'Duō jiā yīdiǎn qīngcài, xièxie āyí!', vi: 'Cho thêm chút rau xanh, cảm ơn cô ạ!' },
-          { zh: '请问今天食堂有什么汤？', py: 'Qǐngwèn jīntiān shítáng yǒu shénme tāng?', vi: 'Cho hỏi hôm nay căng-tin có canh gì ạ?' },
-          { zh: '刷厂牌打饭，吃饱再加班！', py: 'Shuā chǎngpái dǎfàn, chībǎo zài jiābān!', vi: 'Quẹt thẻ xưởng lấy cơm, ăn no rồi tăng ca!' },
-        ];
-        const line = phrases[Math.floor(Math.random() * phrases.length)];
         playSfx('ding', muted);
-        if (!muted) speakChinese(line.zh, 0.88);
-        spawnParticles(W, zone.x, zone.y - 14, 14, ['#fb923c', '#facc15', '#4ade80'], 90, 'circle');
-        W.player.emote = { text: '🍱', timer: 2.5 };
-        awardSkillXp('listening', 6);
-        awardSkillXp('speaking', 6);
-        showToast(`🍱 Căng-tin: ${line.zh} (${line.py}) — ${line.vi}`, 'ok');
+        W.player.targetX = null;
+        W.player.targetY = null;
+        setShowCanteenModal(true);
+      } else if (zone.kind === 'container') {
+        W.player.targetX = null;
+        W.player.targetY = null;
+        if (containerFill >= 6) {
+          playSfx('ding', muted);
+          setShowContainerModal(true);
+        } else {
+          playSfx('click', muted);
+          showToast(`🚚 Container đang xếp ${containerFill}/6 kiện! Xuất thêm ${6 - containerFill} mạch nữa để kẹp chì xuất cảng nhé!`, 'info');
+        }
       } else if (zone.kind === 'build_station' && zone.stationId && zone.cost) {
         if (W.money >= zone.cost) {
           setMoney((m) => m - zone.cost!);
@@ -624,7 +670,7 @@ export default function App() {
         }
       }
     },
-    [muted, completeShipBoards, awardCareerXp, showToast]
+    [muted, containerFill, completeShipBoards, awardCareerXp, showToast]
   );
 
   const handleStationInteract = useCallback(
@@ -990,8 +1036,22 @@ export default function App() {
 
           <div className="px-3 py-1.5 rounded-2xl bg-slate-900/90 text-white border-b-3 border-black/40 shadow-md text-xs font-black inline-flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-amber-300" />
-            Ngày {day}/30 • KPI {boardsToday}/{getDailyKpiTarget(day)}
+            Ngày {day}/30 • Ch.{getChapterForDay(day).chapter} • KPI {boardsToday}/{getDailyKpiTarget(day)}
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (containerFill >= 6) setShowContainerModal(true);
+              else showToast(`🚚 Container ${containerFill}/6 kiện — Xuất đủ 6 mạch rồi ra Khu 6 xuất cảng nhận thưởng lớn!`, 'info');
+            }}
+            className={`px-2.5 py-1.5 rounded-2xl border-b-3 shadow-md text-xs font-black inline-flex items-center gap-1 cursor-pointer ${
+              containerFill >= 6
+                ? 'bg-teal-500 border-teal-800 text-white animate-bounce'
+                : 'bg-white/95 border-teal-300 text-teal-800'
+            }`}
+          >
+            🚚 {containerFill}/6
+          </button>
           <div className="px-3 py-1.5 rounded-2xl bg-white/95 border-2 border-emerald-400 border-b-4 shadow-md text-sm font-mono-num font-black text-emerald-700 inline-flex items-center gap-1.5">
             <img src="/sprites/factory/ext_cash_stack.png" alt="CNY" className="w-5 h-5 object-contain" />
             {money}¥
@@ -1275,10 +1335,61 @@ export default function App() {
             setBoardsToday(0);
             setMoneyToday(0);
             setPracticedToday([]);
+            setAteLunchToday(false);
             setShowEndOfDay(false);
             setShowMorningBriefing(true);
             playSfx('levelup', muted);
           }}
+        />
+      )}
+
+      {showCanteenModal && (
+        <CanteenOrderModal
+          day={day}
+          alreadyAteToday={ateLunchToday}
+          onComplete={() => {
+            playSfx('levelup', muted);
+            if (!ateLunchToday) {
+              setAteLunchToday(true);
+              setMoney((m) => m + 25);
+              showToast('🍱 Ăn cơm Căng-tin xong! +25% Tốc Độ Xưởng cả ngày & +25¥!', 'ok');
+            } else {
+              showToast('🍱 Luyện giao tiếp Căng-tin thành công! +10 XP Nghe & Nói!', 'ok');
+            }
+            awardSkillXp('listening', 12);
+            awardSkillXp('speaking', 12);
+            recordVocab(['shitang', 'xinku'], true);
+            setShowCanteenModal(false);
+          }}
+          onClose={() => setShowCanteenModal(false)}
+        />
+      )}
+
+      {showContainerModal && (
+        <ContainerExportModal
+          exportCount={containersExported}
+          rewardMoney={Math.round(
+            (180 + day * 20) * (upgrades.some((u) => u.id === 'staff_oqc' && u.purchased) ? 1.5 : 1)
+          )}
+          onComplete={() => {
+            const reward = Math.round(
+              (180 + day * 20) * (upgrades.some((u) => u.id === 'staff_oqc' && u.purchased) ? 1.5 : 1)
+            );
+            playSfx('levelup', muted);
+            setMoney((m) => m + reward);
+            setMoneyToday((m) => m + reward);
+            setContainerFill(0);
+            setContainersExported((c) => c + 1);
+            awardCareerXp(55);
+            awardSkillXp('listening', 18);
+            awardSkillXp('reading', 18);
+            recordVocab(['chuhuo', 'baozhuang', 'jiaoqi'], true);
+            worldRef.current.screenShake = 6;
+            spawnParticles(worldRef.current, 1396, 610, 30, ['#14b8a6', '#fbbf24', '#22c55e'], 140, 'rect');
+            setShowContainerModal(false);
+            showToast(`🚢 Xuất Container #${containersExported + 1} thành công! Thưởng +${reward}¥!`, 'ok');
+          }}
+          onClose={() => setShowContainerModal(false)}
         />
       )}
 

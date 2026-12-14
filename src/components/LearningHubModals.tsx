@@ -11,7 +11,11 @@ import {
   Award,
 } from 'lucide-react';
 import { FACTORY_VOCAB } from '../data/factoryCurriculum';
-import { MorningBriefing } from '../data/learningExpansion';
+import {
+  CANTEEN_ORDERS,
+  CONTAINER_EXPORTS,
+  MorningBriefing,
+} from '../data/learningExpansion';
 import { FactoryVocabItem, VocabMastery } from '../types/factory';
 import { speakChinese } from '../utils/speech';
 
@@ -35,7 +39,7 @@ export const MorningBriefingModal: React.FC<MorningBriefingModalProps> = ({
   const [wrongMsg, setWrongMsg] = useState('');
   const [done, setDone] = useState(false);
 
-  const isBoss = briefing.speaker === 'client_vip';
+  const isBoss = briefing.speaker === 'client_vip' || briefing.speaker === 'char_auditor';
 
   useEffect(() => {
     speakChinese(briefing.hanzi, 0.86);
@@ -145,6 +149,7 @@ export const MorningBriefingModal: React.FC<MorningBriefingModalProps> = ({
   );
 };
 
+
 /* =========================================================
    2. END-OF-DAY SHIFT SUMMARY MODAL (下班打卡总结)
    ========================================================= */
@@ -241,6 +246,7 @@ export const EndOfDayModal: React.FC<EndOfDayModalProps> = ({
     </div>
   );
 };
+
 
 /* =========================================================
    3. 1-MINUTE QUICK STUDY DRILL (⚡ ÔN NHANH — HỌC MỌI NƠI)
@@ -378,6 +384,232 @@ export const QuickStudyDrillModal: React.FC<QuickStudyDrillModalProps> = ({
               })}
             </div>
           </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* =========================================================
+   4. CANTEEN LUNCH ORDER MODAL (食堂打饭 — Khu 5)
+   ========================================================= */
+interface CanteenOrderModalProps {
+  day: number;
+  alreadyAteToday: boolean;
+  onComplete: () => void;
+  onClose: () => void;
+}
+
+export const CanteenOrderModal: React.FC<CanteenOrderModalProps> = ({
+  day,
+  alreadyAteToday,
+  onComplete,
+  onClose,
+}) => {
+  const quiz = CANTEEN_ORDERS[(day - 1) % CANTEEN_ORDERS.length];
+  const [showVi, setShowVi] = useState(false);
+  const [wrongMsg, setWrongMsg] = useState('');
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    speakChinese(quiz.chefHanzi, 0.88);
+  }, [quiz.chefHanzi]);
+
+  const handlePick = (opt: (typeof quiz.options)[number]) => {
+    speakChinese(opt.hanzi, 0.9);
+    if (opt.correct) {
+      setDone(true);
+      setWrongMsg('');
+      setTimeout(onComplete, 700);
+    } else {
+      setWrongMsg('Cô bếp cười xòa: Cháu nói nhầm chuyện nhà máy sang đồ ăn rồi! Chọn lại nhé!');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-3xl border-3 border-orange-300 bg-[#fffaf5] text-slate-800 p-6 shadow-2xl animate-pop">
+        <div className="flex items-center justify-between mb-4">
+          <span className="px-3 py-1 rounded-full bg-orange-100 text-orange-800 text-xs font-black">
+            🍱 Căng-tin Nhà Máy (食堂打饭) • Giao Tiếp Đời Sống
+          </span>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-xl hover:bg-orange-100 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex items-start gap-4 mb-4">
+          <div className="w-20 h-20 rounded-2xl bg-orange-50 border-2 border-orange-300 overflow-hidden shrink-0 flex items-start justify-center pt-1 shadow">
+            <img src="/sprites/factory/char_chef.png" alt="Chef" className="w-[82%] h-auto object-contain" />
+          </div>
+          <div className="flex-1 rounded-2xl bg-white border border-orange-200 p-3.5 shadow-sm">
+            <div className="text-xs font-black text-orange-700 mb-1">Cô Bếp Trưởng (食堂阿姨):</div>
+            <div className="font-hanzi text-base font-black text-slate-900">{quiz.chefHanzi}</div>
+            <div className="text-xs font-semibold text-amber-700 mt-1">{quiz.chefPinyin}</div>
+            {showVi && (
+              <div className="text-xs font-bold text-emerald-700 mt-1.5 pt-1.5 border-t border-slate-100">
+                {quiz.chefVi}
+              </div>
+            )}
+            <div className="flex items-center gap-2 mt-2">
+              <button
+                type="button"
+                onClick={() => speakChinese(quiz.chefHanzi, 0.82)}
+                className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5" /> Nghe lại
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVi((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold cursor-pointer"
+              >
+                {showVi ? 'Ẩn dịch' : 'Xem dịch'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {done ? (
+          <div className="py-4 text-center text-emerald-700 font-black flex flex-col items-center gap-1">
+            <CheckCircle2 className="w-10 h-10 text-emerald-500" />
+            <div>
+              {alreadyAteToday
+                ? '🍱 Luyện giao tiếp thành công! +10 XP Nghe & Nói!'
+                : '🍱 Ăn trưa no nê! +25% Tốc Độ Xưởng hôm nay & +25¥!'}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {quiz.options.map((opt, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => handlePick(opt)}
+                className="w-full p-3.5 rounded-2xl bg-white hover:bg-orange-50 border-2 border-slate-200 hover:border-orange-400 text-left transition cursor-pointer shadow-sm"
+              >
+                <div className="font-hanzi text-base font-black text-slate-900">{opt.hanzi}</div>
+                <div className="text-xs font-semibold text-orange-700">{opt.pinyin}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{opt.vi}</div>
+              </button>
+            ))}
+            {wrongMsg && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                {wrongMsg}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* =========================================================
+   5. CONTAINER CUSTOMS EXPORT MODAL (集装箱发车 — Khu 6)
+   ========================================================= */
+interface ContainerExportModalProps {
+  exportCount: number;
+  rewardMoney: number;
+  onComplete: () => void;
+  onClose: () => void;
+}
+
+export const ContainerExportModal: React.FC<ContainerExportModalProps> = ({
+  exportCount,
+  rewardMoney,
+  onComplete,
+  onClose,
+}) => {
+  const quiz = CONTAINER_EXPORTS[exportCount % CONTAINER_EXPORTS.length];
+  const [showVi, setShowVi] = useState(false);
+  const [wrongMsg, setWrongMsg] = useState('');
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    speakChinese(quiz.guardHanzi, 0.86);
+  }, [quiz.guardHanzi]);
+
+  const handlePick = (opt: (typeof quiz.options)[number]) => {
+    speakChinese(opt.hanzi, 0.9);
+    if (opt.correct) {
+      setDone(true);
+      setWrongMsg('');
+      setTimeout(onComplete, 750);
+    } else {
+      setWrongMsg('Bác bảo vệ chặn barie: Không đúng quy trình xuất hải quan! Chọn lại nhé.');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-3xl border-3 border-teal-400 bg-gradient-to-b from-[#f0fdfa] to-white text-slate-800 p-6 shadow-2xl animate-pop">
+        <div className="flex items-center justify-between mb-4">
+          <span className="px-3 py-1 rounded-full bg-teal-600 text-white text-xs font-black">
+            🚚 Xuất Container Hải Quan #{exportCount + 1} (集装箱发车)
+          </span>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-xl hover:bg-teal-100 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex items-start gap-4 mb-4">
+          <div className="w-20 h-20 rounded-2xl bg-teal-50 border-2 border-teal-300 overflow-hidden shrink-0 flex items-start justify-center pt-1 shadow">
+            <img src="/sprites/factory/char_security.png" alt="Security" className="w-[82%] h-auto object-contain" />
+          </div>
+          <div className="flex-1 rounded-2xl bg-white border border-teal-200 p-3.5 shadow-sm">
+            <div className="text-xs font-black text-teal-700 mb-1">Bác Bảo Vệ & Hải Quan Cổng (门卫核查):</div>
+            <div className="font-hanzi text-base font-black text-slate-900">{quiz.guardHanzi}</div>
+            <div className="text-xs font-semibold text-amber-700 mt-1">{quiz.guardPinyin}</div>
+            {showVi && (
+              <div className="text-xs font-bold text-emerald-700 mt-1.5 pt-1.5 border-t border-slate-100">
+                {quiz.guardVi}
+              </div>
+            )}
+            <div className="flex items-center gap-2 mt-2">
+              <button
+                type="button"
+                onClick={() => speakChinese(quiz.guardHanzi, 0.82)}
+                className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5" /> Nghe lại
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVi((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold cursor-pointer"
+              >
+                {showVi ? 'Ẩn dịch' : 'Xem dịch'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {done ? (
+          <div className="py-4 text-center text-emerald-700 font-black flex flex-col items-center gap-1">
+            <CheckCircle2 className="w-10 h-10 text-emerald-500" />
+            <div>🚢 Đã kẹp chì xuất Container thành công! +{rewardMoney}¥ & +55 XP!</div>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {quiz.options.map((opt, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => handlePick(opt)}
+                className="w-full p-3.5 rounded-2xl bg-white hover:bg-teal-50 border-2 border-slate-200 hover:border-teal-400 text-left transition cursor-pointer shadow-sm"
+              >
+                <div className="font-hanzi text-base font-black text-slate-900">{opt.hanzi}</div>
+                <div className="text-xs font-semibold text-teal-700">{opt.pinyin}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{opt.vi}</div>
+              </button>
+            ))}
+            {wrongMsg && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                {wrongMsg}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

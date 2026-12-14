@@ -133,6 +133,8 @@ export interface FactoryWorldRef {
   money: number;
   hidePinyin: boolean;
   hideIcons: boolean;
+  unlockedUpgrades: string[];
+  containerFill: number;
   kanban: {
     rankCode: string;
     rankZh: string;
@@ -157,6 +159,7 @@ export interface FactoryZone {
     | 'office'
     | 'upgrades'
     | 'canteen'
+    | 'container'
     | 'build_station'
     | 'build_belt_smt'
     | 'build_belt_fatp';
@@ -282,10 +285,21 @@ export const FACTORY_SPRITE_KEYS = [
   'char_chef',
   'char_security',
   'char_pe',
+  'char_me',
+  'char_ie',
+  'char_pmc',
+  'char_oqc',
   'm_loader',
   'm_printer',
   'm_mounter',
   'mach_mounter_pro',
+  'mach_spi',
+  'mach_laser_mark',
+  'mach_xray',
+  'mach_robot_screw',
+  'mach_rf_shield',
+  'mach_wave_solder',
+  'mach_pcb_washer',
   'm_reflow',
   'm_aoi',
   'mach_unloader',
@@ -574,6 +588,17 @@ export function getActiveZones(W: FactoryWorldRef): FactoryZone[] {
     { id: 'zone_ship', x: 1145, y: 585, radius: 54, label: 'Xuất Hàng', hanzi: '包装出货', icon: '📦', kind: 'ship' },
     // Canteen Lunch Counter (Room 5: Canteen & Dormitory)
     { id: 'zone_canteen', x: 1378, y: 292, radius: 38, label: 'Ăn Cơm', hanzi: '食堂打饭', icon: '🍱', kind: 'canteen' },
+    // Container Customs Export Pad (Khu 6: Shipping Yard)
+    {
+      id: 'zone_container',
+      x: 1396,
+      y: 634,
+      radius: 46,
+      label: W.containerFill >= 6 ? 'XUẤT CỔNG!' : `Container ${W.containerFill}/6`,
+      hanzi: W.containerFill >= 6 ? '集装箱发车!' : '集装箱装柜',
+      icon: '🚚',
+      kind: 'container',
+    },
   ];
 
   // Build Pads for locked stations (In Founder Mode, you buy every single machine 1-by-1!)
@@ -1648,12 +1673,15 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           drawProp('p_office_desk', 1068, 128, 122, 110);
           drawProp('ext_trophy_gold', 1110, 118, 30, 34);
           drawProp('life_plant_large', 1212, 118, 48, 62);
+          if (W.unlockedUpgrades.includes('staff_pmc')) {
+            drawChibiSprite(ctx, 996, 178, 'char_pmc', 0, false, now, -1, null, 'PMC生管', 'rgba(124, 58, 237, 0.92)');
+          }
           drawChibiSprite(ctx, 1064, 196, 'director_sit', 0, false, now, 1, null, '王厂长 (Sếp)', 'rgba(30, 58, 138, 0.92)');
           drawChibiSprite(ctx, 1188, 208, 'client_vip', 0, false, now, -1, null, '客户 (Khách OEM)', 'rgba(180, 83, 9, 0.92)');
         },
       });
 
-      // ROOM 3 (SMT Cleanroom): Air Shower, ESD Gate, Kanban TV, Whiteboard, AC Unit, Unloader, Line Leader, Patrolling AGV Robot!
+      // ROOM 3 (SMT Cleanroom): Air Shower, ESD Gate, Kanban TV, Whiteboard, AC Unit, Unloader, Line Leader, Patrolling AGV Robot + Purchased High-Tech SMT Machines!
       renderables.push({
         y: 310,
         draw: () => {
@@ -1663,6 +1691,19 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           drawProp('prop_whiteboard', 704, 266, 50, 62);
           drawProp('ext_sign_esd', 1184, 286, 40, 52);
           drawProp('mach_unloader', 1152, 318, 72, 104);
+          if (W.unlockedUpgrades.includes('up_spi_3d')) {
+            drawProp('mach_spi', 418, 386, 66, 62);
+          }
+          if (W.unlockedUpgrades.includes('up_laser_qr')) {
+            drawProp('mach_laser_mark', 216, 282, 56, 60);
+          }
+          if (W.unlockedUpgrades.includes('up_wave_solder')) {
+            drawProp('mach_wave_solder', 886, 266, 102, 74);
+            drawProp('mach_pcb_washer', 1000, 272, 62, 52);
+          }
+          if (W.unlockedUpgrades.includes('staff_me')) {
+            drawChibiSprite(ctx, 512, 314, 'char_me', 0, false, now, 1, null, 'ME设备师', 'rgba(2, 132, 199, 0.92)');
+          }
           drawChibiSprite(ctx, 748, 310, 'char_leader', 0, false, now, -1, null, '线长 (Tổ Trưởng)', 'rgba(219, 39, 119, 0.9)');
         },
       });
@@ -1686,7 +1727,7 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
         },
       });
 
-      // ROOM 4 (ASSY / TE / FQC / Packing): Extra 5S Equipment, Aging Rack, Microscope, Rework Solder Bench, Tool Cabinet, NG Bin!
+      // ROOM 4 (ASSY / TE / FQC / Packing): Extra 5S Equipment + Purchased High-Tech Machines (X-Ray, Robot Screw, RF 5G) & IE Engineer!
       renderables.push({
         y: 720,
         draw: () => {
@@ -1697,6 +1738,18 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           drawProp('prop_microscope', 714, 668, 52, 66);
           drawProp('item_bin_ng', 918, 684, 42, 34);
           drawProp('life_trash_sort', 984, 676, 56, 58);
+          if (W.unlockedUpgrades.includes('up_robot_screw')) {
+            drawProp('mach_robot_screw', 240, 660, 66, 68);
+          }
+          if (W.unlockedUpgrades.includes('up_rf_5g')) {
+            drawProp('mach_rf_shield', 554, 668, 64, 68);
+          }
+          if (W.unlockedUpgrades.includes('up_xray_bga')) {
+            drawProp('mach_xray', 816, 658, 62, 74);
+          }
+          if (W.unlockedUpgrades.includes('staff_ie')) {
+            drawChibiSprite(ctx, 386, 696, 'char_ie', 0, false, now, 1, null, 'IE工业师', 'rgba(217, 119, 6, 0.92)');
+          }
           drawChibiSprite(ctx, 134, 622, 'char_pe', 0, false, now, 1, null, 'PE工程师', 'rgba(79, 70, 229, 0.9)');
         },
       });
@@ -1738,6 +1791,9 @@ export const FactoryCanvas: React.FC<FactoryCanvasProps> = ({
           drawProp('ext_factory_gate', 1368, 706, 98, 92);
           drawProp('ext_flag_pole', 1514, 690, 42, 62);
           drawProp('ext_parking_moto', 1282, 744, 74, 60);
+          if (W.unlockedUpgrades.includes('staff_oqc')) {
+            drawChibiSprite(ctx, 1324, 628, 'char_oqc', 0, false, now, 1, null, 'OQC出货检', 'rgba(225, 29, 72, 0.92)');
+          }
           drawChibiSprite(ctx, 1444, 742, 'char_security', 0, false, now, -1, null, '保安 (Bảo Vệ)', 'rgba(15, 118, 110, 0.92)');
         },
       });
