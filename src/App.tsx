@@ -40,6 +40,7 @@ import {
   XRayInspectionModal,
 } from './components/DeepGameplayModals';
 import { PwaInstallButton } from './components/PwaInstallButton';
+import { LandscapeGuard } from './components/LandscapeGuard';
 import {
   getChapterForDay,
   getDailyKpiTarget,
@@ -909,6 +910,12 @@ export default function App() {
   };
 
   const startCareerMode = () => {
+    try {
+      const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      ori?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // ignore
+    }
     playSfx('ding', false);
     setGameMode('career');
     worldRef.current.mode = 'career';
@@ -925,6 +932,12 @@ export default function App() {
   };
 
   const startFounderMode = () => {
+    try {
+      const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      ori?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // ignore
+    }
     playSfx('levelup', false);
     setGameMode('founder');
     worldRef.current.mode = 'founder';
@@ -1042,6 +1055,7 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#c7d8e2] select-none">
+      <LandscapeGuard />
       {phase === 'interview' && (
         <InterviewModal
           onPass={() => {
